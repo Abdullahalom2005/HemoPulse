@@ -41,7 +41,7 @@ HemoPulse/
 │   ├── channel_sync.h        M2  Streaming alignment API
 │   ├── overlap.c             M2  Two-channel pulse separation
 │   ├── overlap.h             M2  Window and segment interface
-│   ├── reconstruction.c      M2  Two-template reconstruction and quality scoring
+│   ├── reconstruction.c      M2  Template and scatter reconstruction, quality scoring
 │   ├── reconstruction.h      M2  Methods, quality flags and result types
 │   ├── dsp.c                 M2  Pulse features
 │   ├── dsp.h                 M2  Shared data types and API
@@ -66,6 +66,9 @@ HemoPulse/
 │   ├── profile.c             M2  Host timing
 │   ├── build_dsp.py          M2  Isolated host builds
 │   ├── build_reconstruction.py M2 Generate weights and compile replay
+│   ├── build_million.py      M2  Build benchmarks and report firmware object sizes
+│   ├── million_dsp.c         M2  Stream one million synthetic events through capture
+│   ├── profile_reconstruction.c M2 Time the post-capture processing path
 │   ├── reconstruct_host.c    M2  SQI rejection and diagnostics
 │   ├── verify_reconstruction.py M2 Synthetic controls and float checks
 │   ├── dsp_replay.c          M2  Optional calibration input
@@ -191,7 +194,7 @@ The [validation sweep](results/overlap_validation.csv) uses five seeds separate 
 
 The other pair and triple tests use separations of 62–86% of pulse width. The synthetic channels share the same timing here. Severe mixed streams had four additional triggers outside the scoring windows. Blanks had one trigger inside a window and four outside. Neither count increased with separation. On 40 non-overlap synchronization validation streams the guard and overlap executables produced identical frames.
 
-**Remaining work.** Validate unresolved-event flags and confidence with Member 3. Compare against an independent floating-point fit, including difficult same-class overlaps. Run a million-event stress suite with Member 4. The extra host BSS is 768 bytes and text grew by 2,572 bytes. Measure stack and worst-case capture cost before FreeRTOS integration with Member 1. Benchmark the final Cortex-M build if available.
+**Remaining work.** Validate unresolved-event flags and confidence with Member 3. See the independent comparison and million-event host results below. The extra host BSS is 768 bytes and text grew by 2,572 bytes. Measure stack and worst-case capture cost before FreeRTOS integration with Member 1. Benchmark the final Cortex-M build if available.
 
 ## Advanced reconstruction and signal quality (Member 2)
 
@@ -204,7 +207,7 @@ To inspect your own paired binary, run the following from Command Prompt. Use a 
 
     build\reconstruct.exe build\input.bin > build\reconstruction.uart 2> build\quality.csv
 
-Each diagnostic row contains parent onset, component timestamp, method (0 original, 1 valley split, 2 fitted), SQI, reason mask, pass flag, original class and Q16.16 noise level. Component timestamps use the parent timestamp plus relative fitted spacing. The diagnostic file has no header. A final F frame invalidates all provisional counts.
+Each diagnostic row contains parent onset, component timestamp, method (0 original, 1 valley split, 2 fitted, 3 scatter residual), SQI, reason mask, pass flag, original class and Q16.16 noise level. Component timestamps use the parent timestamp plus relative fitted spacing or measured peak separation. The diagnostic file has no header. A final F frame invalidates all provisional counts.
 
 ### How the fit works
 
@@ -218,24 +221,43 @@ The [reconstruction results](results/reconstruction.csv) use seeds 71221, 75709,
 |---|---:|---:|
 | Close red cells | 248 | 248 |
 | Buried platelet, matching shape family | 294 | 294 |
-| Buried platelet, variable shape and width | 24 | 5 |
-| Red cell and platelet under severe noise | 292 | 280 |
+| Buried platelet, variable shape and width | 292 | 233 |
+| Red cell and platelet under severe noise | 293 | 281 |
 | Three red cells | 229 | 229 |
 | Variable-shape single | 300 | 300 |
 
-All 900 off-axis controls retained the off-axis label. The variable-shape test deliberately varies widths continuously and changes tail curvature and relative component width. The sharp drop on buried platelets is a release risk. The prior valley-only results above use different seeds.
+All 900 off-axis controls retained the off-axis label. The variable-shape test deliberately varies widths continuously and changes tail curvature and relative component width. The previous template-only search recovered 24 of 300 variable-shape pairs, with 5 meeting the height tolerance.
+
+When fitting fails, method 3 estimates the dominant scatter-to-impedance ratio from the leading flank between 20% and 60% of peak. It subtracts this contribution from scatter and looks for a delayed, sustained positive residual. The smaller amplitude assumes a nominal difference of 0.5 between component ratios. Estimated area is partitioned between components. The larger component retains the parent width. This approximation targets a smaller, higher-scatter pulse following a larger one. Reversed order, imperfect synchronization and similar optical signatures remain risks.
+
+A separate holdout varied both ratios, delay, tail curvature and relative width using seeds 117191 through 125591 in steps of 2100. Ordered labels matched for 293/300 pairs, but only 170/300 also met the height tolerance. One of 300 isolated controls split incorrectly via method 2. The prior valley-only results above use different seeds.
 
 ### SQI and verification
 
 SQI is a 0–100 engineering heuristic. Scores below 60 cannot contribute to cell counts or histograms. The host keeps an off-axis label for diagnostics and converts other rejected labels to unknown. It sets rejected confidence to zero. Reason bits are 1 weak signal, 2 channel imbalance, 4 truncated window, 8 ADC fault, 16 unresolved rebound, 32 drift, 64 short pulse and 128 saturation. SQI measures signal quality and cannot guarantee correct decomposition. See the [six targeted controls](results/quality_checks.csv).
 
-The [independent Python reference](simulation/advanced_reference.py) consumes raw pairs, tracks drift and lag, detects pulses, splits valleys, fits analytic shapes by orthogonal projection and calculates quality and class. It does not import C decisions or generated weights. The [comparison](results/float_check.csv) matched 168 output events by exact timestamp across 18 test cases. Class, method and SQI agreed on that subset. Feature values differ, including a maximum width difference of about 0.8 microseconds. Both implementations share model assumptions, so agreement cannot establish accuracy on unfamiliar shapes.
+The [independent Python reference](simulation/advanced_reference.py) consumes raw pairs, tracks drift and lag, detects pulses, splits valleys, fits analytic shapes by orthogonal projection and calculates quality and class. It does not import C decisions or generated weights. The [comparison](results/float_check.csv) matched 173 output events by exact timestamp across 18 test cases. Class, method and SQI agreed on that subset. Feature values differ, including a maximum width difference of about 0.8 microseconds. Both implementations share model assumptions, so agreement cannot establish accuracy on unfamiliar shapes.
+
+### Million-event host replay and profiling
+
+Run the following in PowerShell with MinGW GCC, size and nm available. The benchmark generates samples in memory and writes one summary row per phase.
+
+    python tests/build_million.py
+    .\build\million_dsp.exe | Set-Content build/million.csv -Encoding ascii
+
+The [replay](results/million.csv) uses 978,000 isolated events at 500 sample pairs per event, then 2,000 at 250 pairs per event (100 ms of simulated burst input), then 10,000 overlapping red-cell/platelet pairs. It uses the template family, fixed scatter ratios and independent noise of ±2 codes. Each group is scored separately. Missing and extra detections compare counts within a group. Wrong labels use ordinal position and can include extra detections. The program checks accounting and ADC faults. Inspect the CSV for accuracy. This single-threaded offline loop includes generation, capture and event processing. It excludes queues, UART and FreeRTOS scheduling.
+
+The full replay detected 999,953 of 1,000,000 events in 274.51 seconds. All 47 misses and four incorrect labels occurred in the overlap phase. There were no extra detections. The burst took 499 ms to process, about five times the simulated duration. The run therefore fails the real-time throughput target.
+
+The [CPU profile](results/dsp_cpu.csv) times reconstruction through statistics for six preloaded Gaussian windows using QueryPerformanceCounter. Each row averages 20 batches of 100 calls. The slowest batch mean is not a bound on an individual event. These combined times exceed the 50 µs burst interval even on the fastest case. Measure the classifier-only 15 µs requirement separately using tests/profile.c. Reduce search cost before deployment.
+
+The [MinGW object report](results/dsp_memory.csv) covers ten modules. Writable storage totals 3,560 bytes (220 data + 1,188 BSS + 2,152 common). Text and read-only data total 19,568 bytes. GCC reports 560 bytes for the reconstruction frame and 556 for the synchronization estimator. Individual frames exclude nested callees. These figures omit the host harness, runtime, final linker padding, task stacks and queues. Confirm the full SRAM budget from the target link map and stack high-water marks.
 
 ### Before merging
 
 1. Member 4 should replay independent shapes, variable channel ratios and noisy blanks. Investigate missed and extra events, including those outside scoring windows.
 2. Member 3 should review SQI penalties, confidence, overlap correction and how rejected windows affect quality flags. Member 5 should review the diagnostics format.
-3. Member 1 should measure worst-case cycles and stack usage. Run the million-event suite and FreeRTOS integration separately before treating this search as firmware-ready. Keep the host experiment opt-in until then.
+3. Member 1 should measure worst-case cycles and stack usage. Repeat the million-event suite with FreeRTOS queues and telemetry enabled before treating this search as firmware-ready. Keep the host experiment opt-in until then.
 
 ## Data format
 Each sample pair contains two little-endian 16-bit words with 12-bit impedance and scatter. Nominal baseline is 512. Volume gain is 16 codes/fL. ADC rate is 5 MSPS per channel.

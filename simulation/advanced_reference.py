@@ -200,7 +200,32 @@ def rebound(y):
     return rise
 
 
-def reconstruct(buf,incomplete):
+def residual_pair(z,s,rise,noise):
+    peak=z.index(max(z))
+    if not 12<=len(z)<=56 or z[peak]<736 or rise>z[peak]/8:return
+    flank=[j for j in range(peak) if .2*z[peak]<=z[j]<=.6*z[peak]]
+    if not flank:return
+    slope=sum(s[j] for j in flank)/sum(z[j] for j in flank)
+    if not .5<=slope<=.75:return
+    residual=[b-slope*a for a,b in zip(z,s)]
+    k=max(range(peak,len(z)),key=residual.__getitem__)
+    if k-peak<2 or k+2>=len(z) or residual[k]<max(16,6*noise):return
+    tail={}
+    for j in range(1,len(z)-1):
+        x=sum(residual[j-1:j+2])/2+residual[j]/2
+        if x< -10*noise-8:return
+        tail[j]=min(z[j],x) if x>=max(4*noise,residual[k]/5) else 0
+    h=max(tail.values())
+    main=max(z[j]-x for j,x in tail.items())
+    area=sum(tail.values())
+    if not (32<=h<352 and main>=736 and 4*h<=area<=17*h and area<sum(z)):return
+    support=[j for j,x in tail.items() if x]
+    if support[0]<k<support[-1]:
+        return [(0,main,main*slope,sum(z)-area,len(z),0),
+                (k-peak,h,h*(slope+.5),area,support[-1]-support[0]+1,0)]
+
+
+def reconstruct(buf,incomplete,noise):
     z,s,y=map(list,zip(*buf))
     edges=[] if incomplete else splits(z,s)
     if edges:
@@ -214,12 +239,14 @@ def reconstruct(buf,incomplete):
     if not incomplete:
         parts=fit(list(map(float,z)),list(map(float,s)),rise)
         if parts:return 2,parts
+        parts=residual_pair(z,s,rise,noise)
+        if parts:return 3,parts
     return 0,[(0,max(z),max(s),sum(z),len(z),rise)]
 
 
 def oracle(data):
     for start,buf,noise,flags,unfinished in windows(data):
-        method,parts=reconstruct(buf,unfinished)
+        method,parts=reconstruct(buf,unfinished,noise)
         for offset,h,s,area,n,rise in parts:
             snr=min(h,s)/max(1,noise)
             score=100-(60 if snr<4 else 20 if snr<7 else 0)

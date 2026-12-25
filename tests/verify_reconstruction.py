@@ -56,22 +56,30 @@ def mismatch(case,seed,count=60):
         gap=round(.2*w)
         power=rng.uniform(1.75,2.55)
         scale=rng.uniform(.8,1.15)
-        pair=case=='variant_hidden'
+        pair=case in ('variant_hidden','variant_holdout')
+        red,platelet=.65,1.15
+        if case.startswith('variant_holdout'):
+            red,platelet=rng.uniform(.56,.74),rng.uniform(1.04,1.26)
+            gap=round(w*rng.uniform(.15,.31))
+            scale=rng.uniform(.72,1.3)
+            power=rng.uniform(1.55,2.85)
         truth.append(([1,2],[h,small]) if pair else ([1],[h]))
         for j in range(GAP):
             u=(j-60)/w-.5
             a=16*h*math.exp(-abs(6*u)**power/2)
             b=16*small*math.exp(-.5*(6*(u-gap/w)/scale)**2) if pair else 0
             data.extend(PAIR.pack(round(512+a+b+rng.gauss(0,3)),
-                                  round(512+.65*a+1.15*b+rng.gauss(0,3))))
+                                  round(512+red*a+platelet*b+rng.gauss(0,3))))
     return data,truth
 
 
 def group_test(path):
     results=[]
-    for case in (*CASES,'unseen_single','variant_single','variant_hidden'):
-        total=exact=accurate=extra=rejected=outside=fits=0
-        for seed in (SEEDS if case!='unseen_single' else [0]):
+    for case in (*CASES,'unseen_single','variant_single','variant_hidden',
+                 'variant_holdout','variant_holdout_single'):
+        total=exact=accurate=extra=rejected=outside=fits=residuals=0
+        seeds=(117191,119291,121391,123491,125591) if case.startswith('variant_holdout') else SEEDS
+        for seed in (seeds if case!='unseen_single' else [0]):
             if case.startswith('variant'):data,truth=mismatch(case,seed)
             else:data,truth=generate(case,seed) if seed else atypical(case)
             events,diag,trailer=replay(data,path)
@@ -79,6 +87,7 @@ def group_test(path):
             groups=[[] for _ in truth]
             rejected+=sum(not d[5] for d in diag)
             fits+=sum(d[2]==2 for d in diag)//2
+            residuals+=sum(d[2]==3 for d in diag)//2
             for e in events:
                 idx,t=divmod(e[1],GAP)
                 if 55<=t<145:groups[idx].append(e)
@@ -90,14 +99,15 @@ def group_test(path):
                     exact+=1
                     accurate+=all(abs(e[4]/65536-v)<=.15*v for e,v in zip(group,volumes))
         results.append([case,total,exact,accurate if case not in M_SHAPES and case!='blank' else '',
-                        extra,rejected,outside,fits])
+                        extra,rejected,outside,fits,residuals])
         print(*results[-1],flush=True)
     with (ROOT/'build/reconstruction.csv').open('w',newline='') as f:
         w=csv.writer(f)
-        w.writerow('case groups exact within_15pct oversegmented rejected_events outside template_pairs'.split())
+        w.writerow('case groups exact within_15pct oversegmented rejected_events outside template_pairs residual_pairs'.split())
         w.writerows(results)
-    for case,total,exact,_,extra,*rest in results:
+    for case,total,exact,accurate,extra,*rest in results:
         if case in ('close','hidden'):assert exact>=.7*total
+        if case=='variant_hidden':assert exact>=.9*total and accurate>=.7*total
         if case in (*M_SHAPES,'single','unseen_single','variant_single'):assert not extra
 
 

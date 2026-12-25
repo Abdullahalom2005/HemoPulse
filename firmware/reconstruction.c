@@ -84,6 +84,50 @@ static int fit_pair(Pulse p,Pulse out[3]){
     return 2;
 }
 
+// Estimate the dominant optical slope on the leading flank. A delayed
+// component with higher scatter leaves a positive residual on the tail.
+// Nominal difference in scatter/impedance slopes is 0.5 (synthetic data).
+static int residual_pair(Pulse p,Pulse out[3]){
+    if(p.n<12 || p.n>56 || p.h<736*Q || p.rise>p.h/8)return 0;
+    const int *z=window_samples(0),*s=window_samples(1);
+    int peak=0;
+    for(int i=1;i<p.n;i++)if(z[i]>z[peak])peak=i;
+    int64_t a=0,b=0;
+    for(int i=0;i<peak;i++)if(z[i]>=p.h/5 && z[i]<=p.h*3/5){
+        a+=z[i]; b+=s[i];
+    }
+    if(!a || 2*b<a || 4*b>3*a)return 0;
+    int slope=(int)(b*Q/a),r[56],k=peak;
+    int noise=window_noise();
+    for(int i=0;i<p.n;i++){
+        r[i]=s[i]-(int)((int64_t)slope*z[i]/Q);
+        if(i>=peak && r[i]>r[k])k=i;
+    }
+    if(k<peak+2 || k+2>=p.n || r[k]<16*Q || r[k]<6LL*noise)return 0;
+    int64_t sum=0;
+    int h=0,primary=0,first=-1,last=0;
+    for(int i=1;i<p.n-1;i++){
+        int v=(r[i-1]+2*r[i]+r[i+1])/2;
+        if(v< -10LL*noise-8*Q)return 0;
+        if(v<4LL*noise || v<r[k]/5)v=0;
+        if(v>z[i])v=z[i];
+        if(v){
+            if(first<0)first=i;
+            last=i;
+            sum+=v;
+            if(v>h)h=v;
+        }
+        if(z[i]-v>primary)primary=z[i]-v;
+    }
+    if(h<32*Q || h>=352*Q || primary<736*Q || sum<4LL*h ||
+       sum>17LL*h || first>=k || last<=k || sum>=p.sum)return 0;
+    out[0]=(Pulse){.start=p.start,.h=primary,.s=(int)((int64_t)primary*slope/Q),
+                   .n=p.n,.sum=p.sum-sum};
+    out[1]=(Pulse){.start=p.start+k-peak,.h=h,.s=(int)((int64_t)h*(slope+Q/2)/Q),
+                   .n=last-first+1,.sum=sum};
+    return 2;
+}
+
 int reconstruct(Pulse p,Pulse out[3],int *method){
     int n=overlap_split(&p,out);
     if(n){*method=VALLEY_SPLIT;return n;}
@@ -92,6 +136,7 @@ int reconstruct(Pulse p,Pulse out[3],int *method){
         *method=TEMPLATE_FIT;
         return 2;
     }
+    if(residual_pair(p,out)){*method=SCATTER_RESIDUAL;return 2;}
     *method=SINGLE;
     out[0]=p;
     return 1;

@@ -5,6 +5,12 @@ int active;
 static int bz=512*Q,bs=512*Q,prevz,prevs,stuckz,stucks;
 static Sample last;
 void capture(Sample x){
+ /* The replay stops at this pair. Leave the filter history untouched. */
+ if(x.z>4095 || x.s>4095){
+   if(x.z>4095)fault|=ZFAIL;
+   if(x.s>4095)fault|=SFAIL;
+   return;
+ }
  monitor(x,bz,bs,&fault);
  stuckz=x.z==last.z?stuckz+1:0;
  stucks=x.s==last.s?stucks+1:0;

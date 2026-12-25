@@ -7,6 +7,10 @@ static StaticTask_t control[3];
 static StackType_t stacks[3][384];
 #endif
 #define HALF 256
+/* Provisional UART bit for malformed or incomplete input, pending team review. */
+enum { INPUT_ERROR = 1u << 11 };
+_Static_assert(sizeof(Sample)==4, "expected two 16-bit ADC readings");
+static int saw_pair;
 static Sample dma[2][HALF];
 static volatile unsigned status;
 static Event tx[HP_CAPACITY];
@@ -16,11 +20,25 @@ static void Pulse_ISR_Task(void *arg){
  (void)arg;
  for(unsigned block=0;;block++){
    Sample *buf=dma[block%2];
-   size_t n=fread(buf,sizeof(Sample),HALF,stdin);
+   /* A whole-item fread hides a trailing 1-3 bytes. */
+   size_t bytes=fread(buf,1,sizeof dma[0],stdin);
+   size_t n=bytes/sizeof *buf;
+   if(n)saw_pair=1;
    status=1u<<(block%2);
-   for(size_t i=0;i<n;i++)capture(buf[i]);
+   for(size_t i=0;i<n;i++){
+     capture(buf[i]);
+     if(buf[i].z>4095 || buf[i].s>4095){
+       fault|=INPUT_ERROR;
+       break;
+     }
+   }
    status=0;
-   if(n<HALF){if(active)publish();done=1;}
+   if(bytes<sizeof dma[0] || ferror(stdin)){
+     if(ferror(stdin) || !feof(stdin) || !saw_pair || bytes%sizeof *buf || active)
+       fault|=INPUT_ERROR;
+     done=1;
+   }
+   if(fault&INPUT_ERROR)done=1;
 #ifdef RTOS
    if(done || block%16==15)xTaskNotifyGive(classify);
    if(done)vTaskSuspend(NULL);
@@ -58,6 +76,12 @@ static void Telemetry_Task(void *arg){
 #endif
    while(get!=READ(put)){emit(tx[get%HP_CAPACITY]);WRITE(get,get+1);}
    if(finished && get==READ(put)){
+     /* Drain completed events before invalidating the run. */
+     if(fault&INPUT_ERROR){
+       unsigned losses=lost+txlost;
+       frame("F,%u,%u,%u",fault|stats.flags|(losses?LOSS:0u),peak,losses);
+       exit(1);
+     }
      summary(fault,peak,lost+txlost);
      exit(ferror(stdin)||lost||txlost?1:0);
    }

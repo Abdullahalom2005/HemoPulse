@@ -24,6 +24,55 @@ Select compound to see clog and dilution together, or fault to check count suppr
 4. Replay and verification in model/model.cpp, simulation/generate.py and the three Python scripts in tests/. C++ shares the decision and reporting functions with C.
 5. Telemetry in firmware/uart.c and desktop tools in dashboard/. Maintain documentation and release integration.
 
+HemoPulse/
+│
+├── firmware/
+│   ├── main.c                  [Member 1]
+│   ├── acquisition.c           [Member 1]
+│   ├── acquisition.h           [Member 1]
+│   ├── FreeRTOSConfig.h        [Member 1]
+│   ├── ring_buffer.c           [Member 1]
+│   ├── dsp.c                   [Member 2]
+│   ├── dsp.h                   [Member 2]
+│   ├── fixed_point.h           [Member 2]
+│   ├── calibration.c           [Member 2]
+│   ├── classifier.c            [Member 3]
+│   ├── anomaly.c               [Member 3]
+│   ├── statistics.c            [Member 3]
+│   └── uart.c                  [Member 5]
+│
+├── model/
+│   └── model.cpp               [Member 4]
+│
+├── simulation/
+│   ├── generate.py             [Member 4]
+│   ├── reference.py            [Member 2]
+│   └── train_classifier.py     [Member 3]
+│
+├── tests/
+│   ├── bench.py                [Member 4]
+│   ├── stress_test.py          [Member 4]
+│   ├── equivalence_test.py     [Member 4]
+│   ├── stall.c                 [Member 1]
+│   └── profile.c               [Member 2]
+│
+├── dashboard/
+│   ├── dashboard.py            [Member 5]
+│   ├── uart_decoder.py         [Member 5]
+│   └── visualization.py        [Member 5]
+│
+├── documentation/
+│   ├── Architecture.pdf
+│   ├── FMEA.pdf
+│   ├── Technical_Report.pdf
+│   └── Presentation.pptx
+│
+├── results/
+├── vendor/
+├── build.py
+├── requirements.txt
+└── README.md
+
 ## Data format
 Each sample pair contains two little-endian 16-bit words with 12-bit impedance and scatter. Nominal baseline is 512. Volume gain is 16 codes/fL. ADC rate is 5 MSPS per channel.
 UART lines carry sequence, type and fields followed by a star and CRC-16/CCITT-FALSE. E carries sample, class, heuristic confidence, height, scatter, area, width and rebound. Divide the last five by 65536. Classes 0 through 6 represent unknown, RBC, platelet, coincidence, off-axis, giant platelet and fragment.

@@ -39,6 +39,8 @@ HemoPulse/
 │   ├── adaptive_dsp.c        M2  Experimental detector
 │   ├── channel_sync.c        M2  Optical delay estimator
 │   ├── channel_sync.h        M2  Streaming alignment API
+│   ├── overlap.c             M2  Two-channel pulse separation
+│   ├── overlap.h             M2  Window and segment interface
 │   ├── dsp.c                 M2  Pulse features
 │   ├── dsp.h                 M2  Shared data types and API
 │   ├── fixed_point.h         M2  Q16.16 limits
@@ -63,6 +65,8 @@ HemoPulse/
 │   ├── dsp_replay.c          M2  Optional calibration input
 │   ├── sync_challenge.py     M2  Pulse shapes, lag and shared noise
 │   ├── plot_sync.py          M2  Delay tracking figure
+│   ├── overlap_challenge.py  M2  Pair, triple and off-axis controls
+│   ├── plot_overlap.py       M2  Overlap replay examples
 │   ├── dsp_challenge.py      M2  DSP development signals and scoring
 │   ├── check_dsp.py          M2  Additional seeds and fault checks
 │   └── plot_dsp.py           M2  Trace plot generator
@@ -76,6 +80,7 @@ HemoPulse/
 │   ├── Technical_Report.pdf  M5  Default build measurements
 │   ├── Presentation.pptx     M5  Team demonstration
 │   ├── sync-tracking.png     M2  Estimated versus generated delay
+│   ├── overlap.png           M2  Split and unresolved events
 │   └── dsp-signal.png        M2  Experimental signal trace
 ├── results/
 │   ├── results.csv           M4  Default regression results
@@ -83,6 +88,8 @@ HemoPulse/
 │   ├── thresholds.json       M3  Candidate classifier thresholds
 │   ├── sync_challenge.csv    M2  Synchronization development runs
 │   ├── sync_validation.csv   M2  Separate seed comparison
+│   ├── overlap.csv           M2  Development overlap runs
+│   ├── overlap_validation.csv M2 Separate overlap seeds
 │   └── dsp_challenge.csv     M2  Experimental comparison
 ├── vendor/                   M1  FreeRTOS sources and license
 ├── build.py                  M1  Default C, C++ and FreeRTOS builds
@@ -143,6 +150,39 @@ Only the final command requires Pillow and Arial. The CSV files under build/ cor
 Under severe interference the guard reduced extra accepted counts from 303 to 3 on streams with pulses and from 807 to 5 on blanks. The latter are false counts. On the severe pulse streams the guard missed nine events across both classes. A zero queue-loss count does not guarantee perfect detection.
 
 **Limits.** The extra seeds use the same synthetic generator. Strong reference pulses occur every fourth event. Without them the tracker can retain a stale delay. Optical leads, fractional delays, dense overlaps and dissimilar channel shapes need separate tests. The 11-lag search adds work in the capture path. Worst-case processing time and stack use on Cortex-M remain unmeasured. The floating-point reference and C++ model still cover the default detector. The experimental path has no FreeRTOS integration yet.
+
+## Experimental separation of overlapping pulses
+
+![Two successful overlap examples, an off-axis control and a missed buried platelet](documentation/overlap.png)
+
+    python tests/build_dsp.py
+    python tests/overlap_challenge.py
+    python tests/overlap_challenge.py --validation
+    python tests/plot_overlap.py
+
+The optional plot requires Pillow and Arial. Use `build/overlap.exe build/input.bin` to run the guarded detector with separation. The default application is unchanged.
+
+The fixed-point separator stores up to 96 aligned sample pairs. It searches for impedance peaks at least seven samples apart and requires a dip in both channels. For a doublet, similar optical-to-impedance ratios favor keeping an ambiguous waveform intact for the off-axis classifier. Two clear valleys allow a triple. Accepted splits partition the samples and recompute height, scatter, area, width and rebound for each segment. They do not reconstruct obscured volume. Unresolved windows go to the existing classifier and can still count as one cell. The UART currently has no explicit marker linking split events to a common parent.
+
+The [validation sweep](results/overlap_validation.csv) uses five seeds separate from [development](results/overlap.csv). Each row below covers 300 groups. Success requires exactly the expected ordered labels within the group window. For the M controls it requires one off-axis label. The stricter volume column also requires every height to be within 15% of its generated value. The CSV separately records triggers outside the scoring windows.
+
+| Group type | Guard only | Guard with separation | Also within 15% |
+|---|---:|---:|---:|
+| Two red cells | 0 | 190 | 190 |
+| Two platelets | 0 | 84 | 84 |
+| Red cell and platelet | 0 | 252 | 252 |
+| Three red cells | 0 | 235 | 235 |
+| Mixed pair with correlated interference | 1 | 248 | 243 |
+| Close red cells, 32% of pulse width apart | 0 | 0 | 0 |
+| Buried platelet, 20% of pulse width apart | 0 | 0 | 0 |
+| Off-axis, standard valley | 300 | 300 | N/A |
+| Off-axis, deep valley | 300 | 300 | N/A |
+| Off-axis, unequal lobes | 300 | 300 | N/A |
+| Isolated single | 300 | 300 | 300 |
+
+The other pair and triple tests use separations of 62–86% of pulse width. The synthetic channels share the same timing here. Severe mixed streams had four additional triggers outside the scoring windows. Blanks had one trigger inside a window and four outside. Neither count increased with separation. On 40 non-overlap synchronization validation streams the guard and overlap executables produced identical frames.
+
+**Remaining work.** Validate unresolved-event flags and confidence with Member 3. Compare against an independent floating-point fit, including difficult same-class overlaps. Run a million-event stress suite with Member 4. The extra host BSS is 768 bytes and text grew by 2,572 bytes. Measure stack and worst-case capture cost before FreeRTOS integration with Member 1. Benchmark the final Cortex-M build if available.
 
 ## Data format
 Each sample pair contains two little-endian 16-bit words with 12-bit impedance and scatter. Nominal baseline is 512. Volume gain is 16 codes/fL. ADC rate is 5 MSPS per channel.

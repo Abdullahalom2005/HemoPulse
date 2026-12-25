@@ -10,12 +10,15 @@ common = ['gcc', '-std=c11', '-O2', '-Wall', '-Wextra', '-Ifirmware']
 sources = ['firmware/'+f+'.c' for f in
            'main dsp calibration classifier anomaly statistics uart ring_buffer'.split()]
 for name,source in [('baseline','acquisition'),('adaptive','adaptive_dsp'),('trace','adaptive_dsp'),
-                    ('auto','adaptive_dsp'),('sync_log','adaptive_dsp'),('guard','adaptive_dsp')]:
+                    ('auto','adaptive_dsp'),('sync_log','adaptive_dsp'),('guard','adaptive_dsp'),
+                    ('overlap','adaptive_dsp')]:
     flags = ['-DDSP_TRACE'] if name=='trace' else []
-    if name in ('auto','sync_log','guard'):
+    if name in ('auto','sync_log','guard','overlap'):
         flags+=['-DAUTO_SYNC','firmware/channel_sync.c']
-    if name=='guard':
+    if name in ('guard','overlap'):
         flags+=['-DSHARED_GUARD']
+    if name=='overlap':
+        flags+=['-DOVERLAP','firmware/overlap.c']
     if name=='sync_log':
         flags+=['-DSYNC_LOG']
     units=sources if name=='baseline' else ['-DDSP_EXPERIMENT','tests/dsp_replay.c',*sources[1:]]

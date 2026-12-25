@@ -1,5 +1,8 @@
 // Member 2 experimental alternative to acquisition.c. Link exactly one detector.
 #include "acquisition.h"
+#ifdef OVERLAP
+#include "overlap.h"
+#endif
 #ifdef AUTO_SYNC
 #include "channel_sync.h"
 #endif
@@ -82,6 +85,9 @@ static void quiet(Channel *c){
 static void accumulate(Pulse *q){
     if(q->n>=96)return;
     int z=zc.peak_sample;
+#ifdef OVERLAP
+    overlap_sample(q->n,z,sc.peak_sample);
+#endif
     q->n++;
     if(z>0)q->sum+=z;
     if(sc.peak_sample>q->s)q->s=sc.peak_sample;
@@ -124,6 +130,16 @@ void capture(Sample x){
 #endif
     if(active){
         if(zc.smooth<=zc.threshold/2 && sc.smooth<=sc.threshold/2){
+#ifdef OVERLAP
+            Pulse parts[3];
+            int count=overlap_split(&p,parts);
+            if(count){
+                for(int i=0;i<count;i++){
+                    p=parts[i];
+                    publish();
+                }
+            }else
+#endif
             publish();
             active=0;
         }else accumulate(&p);

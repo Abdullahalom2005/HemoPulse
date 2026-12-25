@@ -30,6 +30,11 @@ void record_event(Event);
 Event features(Pulse);
 Event decide(Pulse);
 int volume(int);
+#ifdef DSP_EXPERIMENT
+int align_optical(unsigned samples);
+int calibrate(const int peaks[5], int reference_fl);
+int area_q16(int64_t sum);
+#endif
 #ifdef __cplusplus
 }
 #endif

@@ -1,6 +1,12 @@
 #pragma once
 #include "dsp.h"
-// Each new candidate overwrites the previous window from index zero.
+// Single producer, single consumer. The asynchronous candidate uses one
+// slot. Reconstruction remains synchronous and reads the arrays directly.
+#ifndef RECONSTRUCT
+void overlap_seal(unsigned start);
+void overlap_cancel(void);
+unsigned overlap_skipped(void);
+#endif
 void overlap_sample(int index,int impedance,int scatter);
 int overlap_split(const Pulse *source,Pulse parts[3]);
 #ifdef RECONSTRUCT

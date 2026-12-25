@@ -77,6 +77,8 @@ HemoPulse/
 │   ├── overlap_challenge.py  M2  Pair, triple and off-axis controls
 │   ├── plot_overlap.py       M2  Overlap replay examples
 │   ├── dsp_challenge.py      M2  DSP development signals and scoring
+│   ├── review_asymmetric.py  M2  Single-channel steps and width comparison
+│   ├── overlap_owner.c       M2  Delayed-reader buffer checks
 │   ├── review_dsp.py         M2  Missing scatter and common baseline step regressions
 │   ├── check_dsp.py          M2  Additional seeds and fault checks
 │   └── plot_dsp.py           M2  Trace plot generator
@@ -252,9 +254,17 @@ Run `python tests/build_dsp.py` and `python tests/review_dsp.py`. These Windows 
 
 The four builds are adaptive, auto, guard and overlap. Ch1-only evidence requires at least four above-threshold samples, peak ≥16 codes and ≥5 times estimated noise. The detector waits ten additional samples for Ch2. Three consecutive qualifying Ch1-only windows latch SFAIL. Provisional events retain measured Ch1 and zero scatter. The F trailer invalidates the run. Weak, closely spaced or end-of-file pulses without sufficient quiet time can be missed.
 
-The step detector requires 40 stable samples on both channels, offsets of 5–64 codes and channel difference ≤10 codes. A prominent excursion within the step uses the truncated-window sentinel (96) and approximate peak time. Its area and width are unreliable. Very long flat pulses can resemble steps. Arbitrary offsets and unequal steps are outside these checks.
+Shared steps require 40 stable samples on both channels, offsets of 5–64 codes and channel difference ≤10 codes. A prominent excursion within the step uses the truncated-window sentinel (96) and approximate peak time. Its area and width are unreliable. Very long flat pulses can resemble steps. Arbitrary offsets and unequal steps are outside these checks.
 
-In auto, guard and overlap, the single-threaded replay calls the sync worker after each block. The overlap consumer drains a published window before its waveform can be overwritten. Capture contains neither the lag search nor valley splitting. This changes queue depth and timing relative to the earlier replay. The consumer still blocks the host. An RTOS version needs explicit buffer ownership and measured scheduling. The expensive integer template reconstruction with 64-bit divisions stays **host-only**. The default acquisition and task code are unchanged.
+In auto, guard and overlap, the single-threaded replay calls the sync worker after each block. The overlap consumer drains a published window before its waveform can be overwritten. Capture contains neither the lag search nor valley splitting. This changes queue depth and timing relative to the earlier replay. The consumer still blocks the host. RTOS scheduling and contention remain unverified. The expensive integer template reconstruction with 64-bit divisions stays **host-only**. The default acquisition and task code are unchanged.
+
+### Single-channel recovery and integration decisions
+
+Keep acquisition.c as the reference. Run `python tests/build_dsp.py` then `python tests/review_asymmetric.py`. On Windows, 72 cases covered four experimental builds, either channel, offsets +12/+20/+40 and three positions within a rectangular pulse. All accepted 201/201 RBCs with no flags or losses. The detector saves the pulse before the 40-sample plateau confirmation, then updates only the shifted baseline. The peak and area of the affected event may still include part of the offset. Other shapes, negative steps and unequal simultaneous steps need further tests.
+
+**Width decision for Members 1 and 3.** A 20-sample rectangle at 5 MSPS lasts 4.0 µs. The reference gate spans 21 samples (4.2 µs), the adaptive gate 23 (4.6 µs). Both report gate duration. The four-sample smoothing path extends the trailing edge. Keep waveform length for indexing and agree on classifier width before integration. Review the 22- and 32-sample decision boundaries with labeled cases before changing thresholds or applying a correction.
+
+**Overlap ownership.** The experimental valley splitter has one 768-byte slot. The producer claims it on the first sample, cancels unconfirmed candidates and publishes the start timestamp before queueing. The single consumer must call overlap_split once for every queued dual-channel candidate, even if classification would reject it. It verifies the timestamp and releases the slot after reading. A busy slot preserves the earlier waveform and yields an unsplit later pulse. Track overlap_skipped separately from queue losses. The build runs a deterministic delayed-reader test. FreeRTOS still needs concurrent stress tests, target atomic support, queue sizing, stack measurements and a policy for skipped splits. The host-only reconstruction harness uses synchronous ownership separately.
 
 ### Million-event host replay and profiling
 

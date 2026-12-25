@@ -23,3 +23,6 @@ for name,source in [('baseline','acquisition'),('adaptive','adaptive_dsp'),('tra
         flags+=['-DSYNC_LOG']
     units=sources if name=='baseline' else ['-DDSP_EXPERIMENT','tests/dsp_replay.c',*sources[1:]]
     subprocess.run(common+flags+units+['firmware/'+source+'.c','-o','build/'+name+'.exe'],check=True)
+
+subprocess.run(common+['tests/overlap_owner.c','firmware/overlap.c','-o','build/overlap_owner.exe'],check=True)
+subprocess.run(['build/overlap_owner.exe'],check=True)

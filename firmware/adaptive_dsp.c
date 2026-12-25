@@ -138,18 +138,23 @@ static void impedance_only(void){
     }
 }
 
-// A sustained shared offset can keep both release gates closed indefinitely.
-// Require a quiet plateau on both channels before replacing the old baseline.
+// Save the pulse at the first stable tail sample, before the confirmation
+// interval inflates its area and duration. Rebase only shifted channels.
 static unsigned plateau;
-static int level_z,level_s;
-static int common_step(void){
+static int level_z,level_s,shifted;
+static Pulse before_step;
+static int baseline_step(void){
     int z=zc.smooth,s=sc.smooth;
-    if(z<5*Q || s<5*Q || z>64*Q || s>64*Q || abs(z-s)>10*Q){
+    int mask=(z>=5*Q) | ((s>=5*Q)<<1);
+    if(!mask || z< -5*Q || s< -5*Q || z>64*Q || s>64*Q ||
+       (mask==3 && abs(z-s)>10*Q)){
         plateau=0;
         return 0;
     }
-    if(!plateau || abs(z-level_z)>6*Q || abs(s-level_s)>6*Q){
+    if(!plateau || shifted!=mask || abs(z-level_z)>6*Q || abs(s-level_s)>6*Q){
         plateau=1;
+        shifted=mask;
+        before_step=p;
         level_z=z;
         level_s=s;
         return 0;
@@ -157,12 +162,20 @@ static int common_step(void){
     level_z+=(z-level_z)>>3;
     level_s+=(s-level_s)>>3;
     if(++plateau<40)return 0;
-    zc.base+=level_z;
-    sc.base+=level_s;
+    if(mask&1)zc.base+=level_z;
+    if(mask&2)sc.base+=level_s;
     zc.sum=sc.sum=zc.smooth=sc.smooth=0;
     for(int i=0;i<4;i++)zc.history[i]=sc.history[i]=0;
     plateau=0;
     return 1;
+}
+
+static void finish_window(void){
+#if defined(OVERLAP) && !defined(RECONSTRUCT)
+    if(p.s && in-READ(out)<HP_CAPACITY)overlap_seal(p.start);
+    else overlap_cancel();
+#endif
+    publish();
 }
 
 void capture(Sample x){
@@ -194,16 +207,23 @@ void capture(Sample x){
 #endif
     if(active){
         if(zc.smooth<=zc.threshold/2 && sc.smooth<=sc.threshold/2){
-            publish();
+            finish_window();
             active=0;
-        }else if(common_step()){
-            // A pulse may straddle the step. Keep its approximate peak time
-            // but mark the contaminated window truncated for the classifier.
-            if(p.h-level_z>=16*Q && p.s-level_s>=12*Q){
+        }else if(baseline_step()){
+            // For a single offset the other channel confirms the pulse end.
+            // Without that evidence report a truncated window near the peak.
+            if(shifted!=3 && before_step.n>=4 && before_step.n<96 &&
+               before_step.h-level_z>=16*Q && before_step.s-level_s>=12*Q){
+                p=before_step;
+                finish_window();
+            }else if(p.h-level_z>=16*Q && p.s-level_s>=12*Q){
                 p.start=peak_tick>=lag+1?peak_tick-lag-1:0;
                 p.n=96;
-                publish();
+                finish_window();
             }
+#if defined(OVERLAP) && !defined(RECONSTRUCT)
+            else overlap_cancel();
+#endif
             active=0;
         }else accumulate(&p);
     }else if(zc.smooth>=zc.threshold && sc.smooth>=sc.threshold){
@@ -217,6 +237,9 @@ void capture(Sample x){
             confirm=0;
         }
     }else{
+#if defined(OVERLAP) && !defined(RECONSTRUCT)
+        if(confirm)overlap_cancel();
+#endif
         if(orphan.n || zc.smooth>=zc.threshold)impedance_only();
         confirm=0;
         quiet(&zc);

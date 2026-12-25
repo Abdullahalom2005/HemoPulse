@@ -36,7 +36,13 @@ static int replay_main(int argc,char **argv){
     }
     int error=ferror(f);
     fclose(f);
-    if(active){publish();consume();}
+    if(active){
+#ifdef OVERLAP
+        overlap_cancel();
+#endif
+        publish();
+        consume();
+    }
     summary(fault,peak,lost);
     return error || lost;
 }

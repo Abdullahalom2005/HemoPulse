@@ -5,10 +5,37 @@
 static int z[96],s[96];
 #ifdef RECONSTRUCT
 const int *window_samples(int optical){return optical?s:z;}
+#else
+// A busy slot degrades to an unsplit Pulse. Never wait in capture or
+// replace a waveform while the consumer is finding valleys.
+enum { FREE, WRITING, READY, READING };
+static unsigned owner,stamp,skipped;
+static int writing;
+static int transition(unsigned from,unsigned to){
+    return __atomic_compare_exchange_n(&owner,&from,to,0,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED);
+}
+void overlap_seal(unsigned start){
+    if(!writing){
+        __atomic_fetch_add(&skipped,1,__ATOMIC_RELAXED);
+        return;
+    }
+    stamp=start;
+    writing=0;
+    __atomic_store_n(&owner,READY,__ATOMIC_RELEASE);
+}
+void overlap_cancel(void){
+    if(writing)__atomic_store_n(&owner,FREE,__ATOMIC_RELEASE);
+    writing=0;
+}
+unsigned overlap_skipped(void){return __atomic_load_n(&skipped,__ATOMIC_RELAXED);}
 #endif
 
 void overlap_sample(int index,int impedance,int scatter){
     if(index<0 || index>=96)return;
+#ifndef RECONSTRUCT
+    if(!index)writing=transition(FREE,WRITING);
+    if(!writing)return;
+#endif
     z[index]=impedance>0?impedance:0;
     s[index]=scatter>0?scatter:0;
 }
@@ -85,8 +112,19 @@ static int find_parts(const Pulse *source,Pulse parts[3],int require_signature){
 }
 
 int overlap_split(const Pulse *source,Pulse parts[3]){
+#ifndef RECONSTRUCT
+    if(!transition(READY,READING))return 0;
+    if(stamp!=source->start){
+        __atomic_store_n(&owner,READY,__ATOMIC_RELEASE);
+        return 0;
+    }
+#endif
     // Two distinct valleys provide extra evidence unavailable in a doublet.
     // For a single valley, keep the optical ambiguity check.
     int count=find_parts(source,parts,0);
-    return count==2 ? find_parts(source,parts,1) : count;
+    if(count==2)count=find_parts(source,parts,1);
+#ifndef RECONSTRUCT
+    __atomic_store_n(&owner,FREE,__ATOMIC_RELEASE);
+#endif
+    return count;
 }

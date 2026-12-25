@@ -1,0 +1,11 @@
+module,text,data,bss,common,largest_frame_bytes
+adaptive_dsp,3472,192,288,40,64
+overlap,2424,0,768,0,168
+channel_sync,860,0,288,0,556
+reconstruction,11732,0,352,0,480
+dsp,344,0,0,0,96
+calibration,536,4,0,0,52
+classifier,492,0,0,0,128
+statistics,1952,24,0,2112,128
+anomaly,192,0,0,0,4
+uart,604,0,4,0,240

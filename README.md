@@ -68,6 +68,8 @@ HemoPulse/
 │   ├── build_reconstruction.py M2 Generate weights and compile replay
 │   ├── build_million.py      M2  Build benchmarks and report firmware object sizes
 │   ├── million_dsp.c         M2  Stream one million synthetic events through capture
+│   ├── profile_latency.py    M2  Paired benchmarks and search work limits
+│   ├── profile_latency.c     M2  Capture and single-call latency measurements
 │   ├── profile_reconstruction.c M2 Time the post-capture processing path
 │   ├── reconstruct_host.c    M2  SQI rejection and diagnostics
 │   ├── compare_reconstruction.py M2 Byte comparison against a saved host executable
@@ -314,6 +316,34 @@ To reproduce the comparison, preserve reconstruct.exe from 86633a5 as build/befo
 
     python tests/build_million.py
     python tests/compare_reconstruction.py build/before_opt.exe
+    python tests/verify_reconstruction.py
+    .\build\million_dsp.exe
+
+### Phase 2 CPU and stack results (Windows host)
+
+**Search.** Both fitted components are nonnegative. A viable fit costs at most 56 × 160 = 8,960, so any one integer residual has magnitude at most 94 codes. Allowing 96 codes for rounding, each component is bounded at the quarter, half and three-quarter template positions. If their combined upper bound at the measured peak is too low, skip the fit. A zero-cost fit ends the search because the first equal-cost fit wins. Weak pulses benefit less from these bounds.
+
+The [paired comparison](results/phase2_cpu.csv) recompiles the Phase 1 search from dc5f2be with the current harness and flags. Results are medians of three runs per build, 2,000 calls per case.
+
+| Window samples and spacing | Phase 1 mean µs | Phase 2 mean µs | Speedup |
+|---|---:|---:|---:|
+| 16 wide, gap 4 | 73.264 | 17.008 | 4.31× |
+| 24 wide, gap 6 | 227.888 | 71.601 | 3.18× |
+| 32 wide, gap 8 | 268.366 | 67.612 | 3.97× |
+
+**Memory.** Eight first offsets and at most fourteen additional positive shifts fit in 22 entries. Projection and residual passes share one 352-byte static workspace. Reconstruction is single-consumer and non-reentrant. GCC previously reported 416 bytes for reconstruct plus 880 for its nested fit. The inlined Phase 2 reconstruction frame is 480 bytes. This reduces the sum on that call path by 816 bytes. The ten [profiled firmware objects](results/phase2_memory.csv) use 4,072 bytes of writable storage. These object and frame measurements exclude final task stacks and runtime overhead.
+
+**Capture.** The [latency report](results/latency.csv) times capture separately from sync, splitting, classification and reporting. Across 8,192 blocks of 32 pairs per build, means were 167 ns reference, 444 ns adaptive and 529 ns with overlap capture. Adaptive averaged 2.66 times the reference cost. A second pass timed 262,144 individual calls per build. Timer overhead and Windows scheduling affect these observations. Use block means for throughput. The classifier plus statistics measurement uses unsplit pulses.
+
+**Worst observed latency.** Across 5,640 preloaded windows of lengths 10–56, the slowest reconstruction-through-statistics call took 576.3 µs on weak input. Weak-window p99 was 361.8 µs. The [exhaustive loop bounds](results/search_bounds.csv) give at most 2,151 candidate fits per window and 80,028 residual-loop iterations, attained as upper bounds at different lengths. These do not bound wall-clock time. At 5 MSPS a 32-pair block has 6.4 µs available. Some host capture blocks exceeded that time. Keep reconstruction host-only. ARM worst-case timing, interrupts, FreeRTOS scheduling and stack high-water marks remain unverified.
+
+**Regression.** UART and diagnostics matched Phase 1 byte-for-byte across 86 streams and 7,850 events. The [offline million-event replay](results/phase2_million.csv) took 30.332 seconds and retained the previous 47 misses and four wrong labels. The 41 ms burst excludes concurrent queues and telemetry. Compare speed using the paired benchmark because separate runs experience different host loads.
+
+For reproduction use a Windows checkout with MinGW, Python and local Git history including dc5f2be. The profiling script rebuilds build/phase1.exe from that search without switching branches.
+
+    python tests/build_million.py
+    python tests/profile_latency.py
+    python tests/compare_reconstruction.py build/phase1.exe
     python tests/verify_reconstruction.py
     .\build\million_dsp.exe
 

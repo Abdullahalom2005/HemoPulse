@@ -6,9 +6,31 @@
 // Project both ADC channels onto a shared pair of shapes, fitting four
 // amplitudes independently. Dot products use bounded 64-bit intermediates.
 typedef struct {int cost, index, offset, gap, h[2], optical[2];} Fit;
+typedef struct {int energy,z,s,ceiling;} Projection;
+// One synchronous host consumer owns both the waveform and this scratch.
+// Eight first offsets and at most fourteen tail-compatible second offsets.
+static union { Projection dots[22]; int residual[56]; } scratch;
 
 static int weight(const int *v,int t){
     return (unsigned)t<32?v[t]:0;
+}
+
+// A viable pair costs <= 56*160. Each integer residual is therefore
+// <=94 codes in magnitude. Allow 96 codes including Q16 rounding.
+// Both components are nonnegative, so neither can exceed the observed
+// value plus that margin at any probe. Bound its contribution at peak.
+static int peak_ceiling(const int *z,int n,const int *v,int width,int shift,int peak){
+    int w=weight(v,peak-shift);
+    if(!w)return 0;
+    int bound=4096*256;
+    for(int j=1;j<=3;j++){
+        int t=j*width/4,i=shift+t;
+        if((unsigned)i<(unsigned)n && v[t]){
+            int limit=(z[i]/Q+96)*256*256/v[t];
+            if(limit<bound)bound=limit;
+        }
+    }
+    return (bound*w+65535)/65536;
 }
 
 static int amplitude(int64_t num,int64_t den){
@@ -23,6 +45,9 @@ static int fit_pair(Pulse p,Pulse out[3]){
     int single=INT_MAX;
     Fit best={.cost=INT_MAX};
     const int *z=window_samples(0),*s=window_samples(1);
+    int peak=0;
+    for(int i=1;i<p.n;i++)if(z[i]>z[peak])peak=i;
+    int required=z[peak]/Q-96;
     // Single fits establish the maximum acceptable pair cost. A pair
     // cannot save 400 units when a single already costs less than 400.
     for(int paired=0;paired<=1;paired++){
@@ -31,15 +56,16 @@ static int fit_pair(Pulse p,Pulse out[3]){
             const int *v=templates[m];
             // Cache each shifted basis once per template. Each 32-bit
             // projection is bounded by 32 * 256 * 4096 ADC-weight units.
-            typedef struct {int energy,z,s;} Projection;
-            Projection cache[39];
+            Projection *cache=scratch.dots;
             int lo=p.n-9-width,hi=p.n+4-width;
+            int positive=lo>1?lo:1;
             if(hi< -7 || lo>(paired?width-1:0))continue;
             int end=paired && hi>0 ? (hi<width?hi:width-1) : 0;
             for(int shift=-7;shift<=end;shift++){
                 if(!paired && (shift<lo || shift>hi))continue;
                 if(paired && shift>0 && shift<lo)continue;
                 Projection dot={0};
+                if(paired)dot.ceiling=peak_ceiling(z,p.n,v,width,shift,peak);
                 int stop=shift+width<p.n?shift+width:p.n;
                 for(int i=shift>0?shift:0;i<stop;i++){
                     int a=v[i-shift];
@@ -47,7 +73,7 @@ static int fit_pair(Pulse p,Pulse out[3]){
                     dot.z+=a*((z[i]+Q/2)/Q);
                     dot.s+=a*((s[i]+Q/2)/Q);
                 }
-                cache[shift+7]=dot;
+                cache[shift<=0?shift+7:8+shift-positive]=dot;
             }
             for(int off=-7;off<=0;off++){
                 int first=paired?(lo-off>4?lo-off:4):0;
@@ -55,7 +81,9 @@ static int fit_pair(Pulse p,Pulse out[3]){
                 if(first>last || (!paired && (off<lo || off>hi)))continue;
                 Projection a=cache[off+7];
                 for(int gap=first;gap<=last;gap++){
-                    Projection b=paired?cache[off+gap+7]:(Projection){1,0,0};
+                    int shift=off+gap;
+                    Projection b=paired?cache[shift<=0?shift+7:8+shift-positive]:(Projection){.energy=1};
+                    if(paired && a.ceiling+b.ceiling<required)continue;
                     int cross=0;
                     if(paired){
                         int stop=off+width<p.n?off+width:p.n;
@@ -88,7 +116,10 @@ static int fit_pair(Pulse p,Pulse out[3]){
                         if(f.cost>=limit)break;
                     }
                     if(f.cost>=limit)continue;
-                    if(paired)best=f;
+                    if(paired){
+                        best=f;
+                        if(!best.cost)goto fitted;
+                    }
                     else{
                         single=f.cost;
                         if(single<400)return 0;
@@ -103,6 +134,7 @@ static int fit_pair(Pulse p,Pulse out[3]){
             if((single-1)/3+1<best.cost)best.cost=(single-1)/3+1;
         }
     }
+fitted:
     // Reject weak improvements, extrapolated peaks and poorly fitting shapes.
     if(!best.gap || best.cost>p.n*160 || best.cost*3>=single || single-best.cost<400)return 0;
     // A broad single peak can fit a sum of two narrower templates. Without
@@ -140,7 +172,7 @@ static int residual_pair(Pulse p,Pulse out[3]){
         a+=z[i]; b+=s[i];
     }
     if(!a || 2*b<a || 4*b>3*a)return 0;
-    int slope=(int)(b*Q/a),r[56],k=peak;
+    int slope=(int)(b*Q/a),*r=scratch.residual,k=peak;
     int noise=window_noise();
     for(int i=0;i<p.n;i++){
         r[i]=s[i]-(int)((int64_t)slope*z[i]/Q);

@@ -77,6 +77,7 @@ HemoPulse/
 │   ├── overlap_challenge.py  M2  Pair, triple and off-axis controls
 │   ├── plot_overlap.py       M2  Overlap replay examples
 │   ├── dsp_challenge.py      M2  DSP development signals and scoring
+│   ├── review_dsp.py         M2  Missing scatter and common baseline step regressions
 │   ├── check_dsp.py          M2  Additional seeds and fault checks
 │   └── plot_dsp.py           M2  Trace plot generator
 ├── dashboard/
@@ -116,6 +117,7 @@ The default build and dashboard still use acquisition.c. The commands below buil
     python tests/build_dsp.py
     python tests/dsp_challenge.py
     python tests/check_dsp.py
+    python tests/review_dsp.py
 
 To regenerate the illustration, install Pillow and run `python tests/plot_dsp.py` on Windows with Arial available. Only the plot needs Pillow. The challenge writes build/dsp_challenge.csv. The [saved comparison](results/dsp_challenge.csv) includes all 75 runs across five scenarios, five methods and three seeds.
 
@@ -161,7 +163,7 @@ Only the final command requires Pillow and Arial. The CSV files under build/ cor
 
 Under severe interference the guard reduced extra accepted counts from 303 to 3 on streams with pulses and from 807 to 5 on blanks. The latter are false counts. On the severe pulse streams the guard missed nine events across both classes. A zero queue-loss count does not guarantee perfect detection.
 
-**Limits.** The extra seeds use the same synthetic generator. Strong reference pulses occur every fourth event. Without them the tracker can retain a stale delay. Optical leads, fractional delays, dense overlaps and dissimilar channel shapes need separate tests. The 11-lag search adds work in the capture path. Worst-case processing time and stack use on Cortex-M remain unmeasured. The floating-point reference and C++ model still cover the default detector. The experimental path has no FreeRTOS integration yet.
+**Limits.** The extra seeds use the same synthetic generator. Strong reference pulses occur every fourth event. Without them the tracker can retain a stale delay. Optical leads, fractional delays, dense overlaps and dissimilar channel shapes need separate tests. The experimental host processes the 11-lag search after each 32-pair block. Worst-case processing time and stack use on Cortex-M remain unmeasured. The floating-point reference and C++ model still cover the default detector. The experimental path has no FreeRTOS integration yet.
 
 ## Experimental separation of overlapping pulses
 
@@ -238,7 +240,25 @@ SQI is a 0–100 engineering heuristic. Scores below 60 cannot contribute to cel
 
 The [independent Python reference](simulation/advanced_reference.py) consumes raw pairs, tracks drift and lag, detects pulses, splits valleys, fits analytic shapes by orthogonal projection and calculates quality and class. It does not import C decisions or generated weights. The [comparison](results/float_check.csv) matched 173 output events by exact timestamp across 18 test cases. Class, method and SQI agreed on that subset. Feature values differ, including a maximum width difference of about 0.8 microseconds. Both implementations share model assumptions, so agreement cannot establish accuracy on unfamiliar shapes.
 
+### Member 1 review follow-up
+
+Run `python tests/build_dsp.py` and `python tests/review_dsp.py`. These Windows fixtures reproduce the reported symptoms on 17f4cb1. They use 201 triangular pulses, 320 samples apart, with independent uniform noise of ±3 ADC codes. Member 1 should rerun the original Linux fixtures before integration.
+
+| Input | Prior matched / emitted | Updated matched / emitted | Updated interpretation |
+|---|---|---|---|
+| Ch2 noise only | 0 / 0 | 201 / 201 | Unknown Ch1 events, final F with SFAIL (2) |
+| Shared step +12, +20 or +40 | 100 / 101 | 201 / 201 | Correct labels at all three offsets with 60 samples before the next pulse |
+| Shared +20 near pulse | Untested | 201 / 201 | Affected event unknown, timestamp near peak |
+
+The four builds are adaptive, auto, guard and overlap. Ch1-only evidence requires at least four above-threshold samples, peak ≥16 codes and ≥5 times estimated noise. The detector waits ten additional samples for Ch2. Three consecutive qualifying Ch1-only windows latch SFAIL. Provisional events retain measured Ch1 and zero scatter. The F trailer invalidates the run. Weak, closely spaced or end-of-file pulses without sufficient quiet time can be missed.
+
+The step detector requires 40 stable samples on both channels, offsets of 5–64 codes and channel difference ≤10 codes. A prominent excursion within the step uses the truncated-window sentinel (96) and approximate peak time. Its area and width are unreliable. Very long flat pulses can resemble steps. Arbitrary offsets and unequal steps are outside these checks.
+
+In auto, guard and overlap, the single-threaded replay calls the sync worker after each block. The overlap consumer drains a published window before its waveform can be overwritten. Capture contains neither the lag search nor valley splitting. This changes queue depth and timing relative to the earlier replay. The consumer still blocks the host. An RTOS version needs explicit buffer ownership and measured scheduling. The expensive integer template reconstruction with 64-bit divisions stays **host-only**. The default acquisition and task code are unchanged.
+
 ### Million-event host replay and profiling
+
+The saved million-event and profiling measurements below are from 17f4cb1, before the review changes. They do not measure the revised capture path.
 
 Run the following in PowerShell with MinGW GCC, size and nm available. The benchmark generates samples in memory and writes one summary row per phase.
 

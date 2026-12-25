@@ -44,7 +44,7 @@ static void estimate(void){
 #endif
 }
 
-unsigned sync_step(Sample x,int bz,int bs){
+static void sync_step(Sample x,int bz,int bs){
     pairs[written&63]=x;
     written++;
     if(remaining){
@@ -54,5 +54,9 @@ unsigned sync_step(Sample x,int bz,int bs){
         base_s=bs;
         remaining=WINDOW-PRE-1;
     }
+}
+
+unsigned sync_block(const Sample *block,unsigned count,int bz,int bs){
+    for(unsigned i=0;i<count;i++)sync_step(block[i],bz,bs);
     return observations?latest:0;
 }

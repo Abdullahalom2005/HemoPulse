@@ -22,6 +22,13 @@ static int shape_peak;
 static unsigned lag;
 static uint16_t history[16];
 static int manual;
+#ifdef AUTO_SYNC
+static unsigned target_lag;
+// Replay consumer runs this after capture of a block, never inside capture().
+void service_sync(const Sample *block,unsigned count){
+    if(!manual)target_lag=sync_block(block,count,zc.base/Q,sc.base/Q);
+}
+#endif
 #ifdef SHARED_GUARD
 static int shared_level;
 // Track same-sign quiet excursions before delay compensation. Shared noise
@@ -85,6 +92,7 @@ static void quiet(Channel *c){
     if(c->noise>64*Q)c->noise=64*Q;
 }
 
+static unsigned peak_tick;
 static void accumulate(Pulse *q){
     if(q->n>=96)return;
     int z=zc.peak_sample;
@@ -94,13 +102,67 @@ static void accumulate(Pulse *q){
     q->n++;
     if(z>0)q->sum+=z;
     if(sc.peak_sample>q->s)q->s=sc.peak_sample;
-    if(z>q->h)q->h=z;
+    if(z>q->h){q->h=z;peak_tick=tick;}
     // Shape uses the quieter envelope. A noisy sample is not a second peak.
     int y=zc.smooth;
     if(q->n==1)shape_peak=q->valley=y;
     if(q->valley<shape_peak && y-q->valley>q->rise)q->rise=y-q->valley;
     if(y>=shape_peak)q->valley=shape_peak=y;
     else if(y<q->valley)q->valley=y;
+}
+
+// Retain impedance-only evidence while waiting for a delayed scatter pulse.
+// Never invent a scatter value. Missing optical evidence stays unclassified.
+static Pulse orphan;
+static unsigned wait_s,missing;
+static void impedance_only(void){
+    if(sc.smooth>=sc.threshold){
+        orphan.n=wait_s=0;
+        return;
+    }
+    if(zc.smooth>=zc.threshold && !wait_s){
+        if(!orphan.n)orphan=(Pulse){.start=tick>=lag+2?tick-lag-2:0};
+        if(orphan.n<96){
+            orphan.n++;
+            if(zc.peak_sample>orphan.h)orphan.h=zc.peak_sample;
+            if(zc.peak_sample>0)orphan.sum+=zc.peak_sample;
+        }
+    }else if(orphan.n && ++wait_s>10){
+        if(orphan.n>=4 && orphan.n<96 && orphan.h>=16*Q &&
+           orphan.h>=5*zc.noise){
+            if(++missing>=3)fault|=SFAIL;
+            p=orphan;
+            publish();
+        }
+        orphan.n=wait_s=0;
+    }
+}
+
+// A sustained shared offset can keep both release gates closed indefinitely.
+// Require a quiet plateau on both channels before replacing the old baseline.
+static unsigned plateau;
+static int level_z,level_s;
+static int common_step(void){
+    int z=zc.smooth,s=sc.smooth;
+    if(z<5*Q || s<5*Q || z>64*Q || s>64*Q || abs(z-s)>10*Q){
+        plateau=0;
+        return 0;
+    }
+    if(!plateau || abs(z-level_z)>6*Q || abs(s-level_s)>6*Q){
+        plateau=1;
+        level_z=z;
+        level_s=s;
+        return 0;
+    }
+    level_z+=(z-level_z)>>3;
+    level_s+=(s-level_s)>>3;
+    if(++plateau<40)return 0;
+    zc.base+=level_z;
+    sc.base+=level_s;
+    zc.sum=sc.sum=zc.smooth=sc.smooth=0;
+    for(int i=0;i<4;i++)zc.history[i]=sc.history[i]=0;
+    plateau=0;
+    return 1;
 }
 
 void capture(Sample x){
@@ -112,12 +174,11 @@ void capture(Sample x){
     track_shared(x);
 #endif
 #ifdef AUTO_SYNC
-    if(!manual){
-        unsigned next=sync_step(x,zc.base/Q,sc.base/Q);
+    if(target_lag!=lag && !manual){
         // Only change the delay line between pulses. Keep history even at zero lag.
         if(!active && !confirm && abs(zc.smooth)<zc.threshold &&
            abs(sc.smooth)<sc.threshold && abs(x.z*Q-zc.base)<zc.threshold)
-            lag=next;
+            lag=target_lag;
     }
 #endif
     history[tick&15]=x.z;
@@ -133,28 +194,30 @@ void capture(Sample x){
 #endif
     if(active){
         if(zc.smooth<=zc.threshold/2 && sc.smooth<=sc.threshold/2){
-#if defined(OVERLAP) && !defined(RECONSTRUCT)
-            Pulse parts[3];
-            int count=overlap_split(&p,parts);
-            if(count){
-                for(int i=0;i<count;i++){
-                    p=parts[i];
-                    publish();
-                }
-            }else
-#endif
             publish();
+            active=0;
+        }else if(common_step()){
+            // A pulse may straddle the step. Keep its approximate peak time
+            // but mark the contaminated window truncated for the classifier.
+            if(p.h-level_z>=16*Q && p.s-level_s>=12*Q){
+                p.start=peak_tick>=lag+1?peak_tick-lag-1:0;
+                p.n=96;
+                publish();
+            }
             active=0;
         }else accumulate(&p);
     }else if(zc.smooth>=zc.threshold && sc.smooth>=sc.threshold){
+        orphan.n=wait_s=0;
         if(!confirm)pending=(Pulse){.start=tick>=lag+2 ? tick-lag-2 : 0};
         accumulate(&pending);
         if(++confirm==2){
+            plateau=missing=0;
             p=pending;
             active=1;
             confirm=0;
         }
     }else{
+        if(orphan.n || zc.smooth>=zc.threshold)impedance_only();
         confirm=0;
         quiet(&zc);
         quiet(&sc);

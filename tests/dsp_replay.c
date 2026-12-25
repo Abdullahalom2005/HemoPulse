@@ -1,7 +1,50 @@
-// Keep the team's host main intact. Accept optional reference measurements.
+// Synchronous host block consumer. Stop on publication so the completed
+// waveform stays owned by the consumer until splitting has finished.
+#ifdef AUTO_SYNC
+#include "acquisition.h"
+#include "channel_sync.h"
+#include "overlap.h"
+static void consume(void){
+    while(out!=in){
+        Pulse source=ring[out++%HP_CAPACITY],parts[3];
+        int n=0;
+#ifdef OVERLAP
+        if(source.s)n=overlap_split(&source,parts);
+#endif
+        if(!n)parts[n++]=source;
+        for(int i=0;i<n;i++){
+            Event e=decide(parts[i]);
+            record_event(e);
+            emit(e);
+        }
+    }
+}
+static int replay_main(int argc,char **argv){
+    (void)argc;
+    FILE *f=fopen(argv[1],"rb");
+    if(!f)return 2;
+    Sample buf[32];
+    size_t bytes;
+    while((bytes=fread(buf,1,sizeof buf,f))){
+        if(bytes%sizeof(Sample)){fclose(f);return 2;}
+        unsigned n=bytes/sizeof(Sample),i=0;
+        while(i<n){
+            do{capture(buf[i++]);}while(i<n && in==out);
+            if(in!=out)consume();
+        }
+        service_sync(buf,n);
+    }
+    int error=ferror(f);
+    fclose(f);
+    if(active){publish();consume();}
+    summary(fault,peak,lost);
+    return error || lost;
+}
+#else
 #define main replay_main
 #include "../firmware/main.c"
 #undef main
+#endif
 int main(int argc,char **argv){
     if(argc<2 || argc>4)return 2;
     if(argc==4){

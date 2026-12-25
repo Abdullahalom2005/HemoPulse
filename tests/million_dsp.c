@@ -2,6 +2,7 @@
 #include "reconstruction.h"
 #include "overlap.h"
 #include "templates.h"
+#include "channel_sync.h"
 #include <time.h>
 
 static unsigned ready,methods[4],wrong,missed,extra;
@@ -17,11 +18,15 @@ static void group(int period,int pair){
     int h=red?1100+draw()%500:64+draw()%120;
     int small=pair?64+draw()%120:0;
     unsigned seen=0;
+    Sample block[32];
+    unsigned used=0;
     for(int i=-50;i<period-50;i++){
         int a=i>=0 && i<width?h*templates[shape][i]/256:0;
         int b=i>=gap && i<gap+width?small*templates[shape][i-gap]/256:0;
         Sample x={510+a+b+draw()%5,510+((red?65:115)*a+115*b)/100+draw()%5};
         capture(x);
+        block[used++]=x;
+        if(used==32 || i==period-51){service_sync(block,used);used=0;}
         if(!ready)continue;
         ready=0;
         Pulse parts[3];

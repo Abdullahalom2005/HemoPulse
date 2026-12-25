@@ -37,6 +37,8 @@ HemoPulse/
 │   ├── ring_buffer.c         M1  Capture queue
 │   ├── timeapi.h             M1  Windows compatibility
 │   ├── adaptive_dsp.c        M2  Experimental detector
+│   ├── channel_sync.c        M2  Optical delay estimator
+│   ├── channel_sync.h        M2  Streaming alignment API
 │   ├── dsp.c                 M2  Pulse features
 │   ├── dsp.h                 M2  Shared data types and API
 │   ├── fixed_point.h         M2  Q16.16 limits
@@ -59,6 +61,8 @@ HemoPulse/
 │   ├── profile.c             M2  Host timing
 │   ├── build_dsp.py          M2  Isolated host builds
 │   ├── dsp_replay.c          M2  Optional calibration input
+│   ├── sync_challenge.py     M2  Pulse shapes, lag and shared noise
+│   ├── plot_sync.py          M2  Delay tracking figure
 │   ├── dsp_challenge.py      M2  DSP development signals and scoring
 │   ├── check_dsp.py          M2  Additional seeds and fault checks
 │   └── plot_dsp.py           M2  Trace plot generator
@@ -71,11 +75,14 @@ HemoPulse/
 │   ├── FMEA.pdf              M5  Failure analysis
 │   ├── Technical_Report.pdf  M5  Default build measurements
 │   ├── Presentation.pptx     M5  Team demonstration
+│   ├── sync-tracking.png     M2  Estimated versus generated delay
 │   └── dsp-signal.png        M2  Experimental signal trace
 ├── results/
 │   ├── results.csv           M4  Default regression results
 │   ├── stress.csv            M4  Gain and noise sweep
 │   ├── thresholds.json       M3  Candidate classifier thresholds
+│   ├── sync_challenge.csv    M2  Synchronization development runs
+│   ├── sync_validation.csv   M2  Separate seed comparison
 │   └── dsp_challenge.csv     M2  Experimental comparison
 ├── vendor/                   M1  FreeRTOS sources and license
 ├── build.py                  M1  Default C, C++ and FreeRTOS builds
@@ -108,7 +115,34 @@ To regenerate the illustration, install Pillow and run `python tests/plot_dsp.py
 
 **Channel timing.** If optical scatter consistently trails impedance, pass the measured lag in samples after the reference file, e.g. `build/adaptive.exe build/input.bin build/standard.ref 5`. The range is 0 to 10 samples. Leave a quiet tail longer than the delay and filter window. On combined seed 2300, optical delays of 0, 2, 5 and 10 samples gave 80, 80, 75 and 49 correct platelet labels out of 80. Supplying the exact delay restored 80/80 in each case. This test uses a known constant delay.
 
-**Limits.** These development streams use triangular pulses. Additional seeds 2300 through 2309 test the same generator family. Weak optical pulses or unknown, varying delays can fail dual-channel confirmation. A quiet channel that stays identical for 5,000 intervals raises a fault. The floating-point reference currently covers only the default detector. Independent shape families, adaptive model equivalence, FreeRTOS integration and Cortex-M timing remain open.
+## Automatic optical alignment and shared noise
+
+After running `python tests/build_dsp.py`, use these commands from the project root.
+
+    python tests/sync_challenge.py
+    python tests/sync_challenge.py --validation
+    python tests/plot_sync.py
+
+Only the final command requires Pillow and Arial. The CSV files under build/ correspond to the [development](results/sync_challenge.csv) and [validation](results/sync_validation.csv) snapshots. Each sweep has 125 replays over five seeds, with a known-delay control for the fixed case. Run `build/auto.exe build/input.bin` for automatic alignment or `build/guard.exe build/input.bin` to also raise thresholds during shared interference. Passing an explicit delay after a reference file overrides tracking.
+
+![The C delay estimate follows abrupt and gradual changes after a strong pulse](documentation/sync-tracking.png)
+
+**How it works.** The estimator starts at zero. A strong impedance excursion opens a 64-pair window including eight earlier samples. It median-filters both channels and compares peak-normalized shapes at integer optical delays from 0 to 10 samples (0 to 2 microseconds). It discards weak, incomplete or poorly matched windows and applies an accepted lag between pulses. The plot shows the latest estimate available at each event onset. The tracker cannot anticipate an abrupt change. The optional guard measures simultaneous quiet deviations before alignment. Shared excursions raise both thresholds to reduce false counts.
+
+**Signal model.** Each nonblank stream has 30 large pulses and 90 small platelets. The generator mixes Gaussian, asymmetric split Gaussian and raised-cosine pulses over 14 to 30 samples. It adds independent Gaussian noise, sinusoidal drift and, for shared cases, a common autoregressive noise source, periodic interference and coincident spikes. Blank cases remove the pulses. Each validation row below combines five streams. Scores count correct platelet labels out of 450, including missed pulses in the denominator.
+
+| Validation scenario | No alignment | Automatic | Automatic with guard |
+|---|---:|---:|---:|
+| Aligned | 450 | 450 | 450 |
+| Fixed 10-sample lag | 255 | 450 | 450 |
+| Abrupt changes | 378 | 443 | 443 |
+| Gradual drift | 382 | 450 | 450 |
+| Abrupt changes with shared interference | 376 | 444 | 444 |
+| Abrupt changes with severe interference | 363 | 431 | 438 |
+
+Under severe interference the guard reduced extra accepted counts from 303 to 3 on streams with pulses and from 807 to 5 on blanks. The latter are false counts. On the severe pulse streams the guard missed nine events across both classes. A zero queue-loss count does not guarantee perfect detection.
+
+**Limits.** The extra seeds use the same synthetic generator. Strong reference pulses occur every fourth event. Without them the tracker can retain a stale delay. Optical leads, fractional delays, dense overlaps and dissimilar channel shapes need separate tests. The 11-lag search adds work in the capture path. Worst-case processing time and stack use on Cortex-M remain unmeasured. The floating-point reference and C++ model still cover the default detector. The experimental path has no FreeRTOS integration yet.
 
 ## Data format
 Each sample pair contains two little-endian 16-bit words with 12-bit impedance and scatter. Nominal baseline is 512. Volume gain is 16 codes/fL. ADC rate is 5 MSPS per channel.

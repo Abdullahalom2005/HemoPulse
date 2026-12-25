@@ -1,5 +1,8 @@
 // Member 2 experimental alternative to acquisition.c. Link exactly one detector.
 #include "acquisition.h"
+#ifdef AUTO_SYNC
+#include "channel_sync.h"
+#endif
 
 typedef struct {
     int base, noise, prev, older, sum, history[4], smooth, threshold, peak_sample;
@@ -11,12 +14,26 @@ static Channel sc = {.base=512*Q, .noise=3*Q, .prev=512, .older=512};
 static unsigned tick, confirm;
 static int shape_peak;
 static unsigned lag;
-static uint16_t history[10];
+static uint16_t history[16];
+static int manual;
+#ifdef SHARED_GUARD
+static int shared_level;
+// Track same-sign quiet excursions before delay compensation. Shared noise
+// can cross both thresholds together. Limit contamination from pulse edges.
+static void track_shared(Sample x){
+    if(active || confirm)return;
+    int z=x.z*Q-zc.base, s=x.s*Q-sc.base;
+    if(abs(z)>24*Q || abs(s)>24*Q)return;
+    int common=(abs(z+s)-abs(z-s))/2;
+    shared_level+=(common-shared_level)>>7;
+}
+#endif
 
 // Configure a known optical delay before the first pair. Ten samples = 2 us.
 int align_optical(unsigned samples){
     if(tick || samples>10)return 0;
     lag=samples;
+    manual=1;
     return 1;
 }
 static Pulse pending;
@@ -82,14 +99,29 @@ void capture(Sample x){
     if(x.z>4095){fault|=ZFAIL; x.z=4095;}
     if(x.s>4095){fault|=SFAIL; x.s=4095;}
     monitor(x,zc.base,sc.base,&fault);
+#ifdef SHARED_GUARD
+    track_shared(x);
+#endif
+#ifdef AUTO_SYNC
+    if(!manual){
+        unsigned next=sync_step(x,zc.base/Q,sc.base/Q);
+        // Only change the delay line between pulses. Keep history even at zero lag.
+        if(!active && !confirm && abs(zc.smooth)<zc.threshold &&
+           abs(sc.smooth)<sc.threshold && abs(x.z*Q-zc.base)<zc.threshold)
+            lag=next;
+    }
+#endif
+    history[tick&15]=x.z;
     if(lag){
-        unsigned i=tick%lag;
-        uint16_t delayed=tick<lag ? 512 : history[i];
-        history[i]=x.z;
-        x.z=delayed;
+        x.z=tick<lag ? 512 : history[(tick-lag)&15];
     }
     filter(&zc,x.z,ZFAIL);
     filter(&sc,x.s,SFAIL);
+#ifdef SHARED_GUARD
+    int raised=8*Q+3*(shared_level>0 ? shared_level : 0);
+    if(raised>zc.threshold)zc.threshold=raised;
+    if(raised>sc.threshold)sc.threshold=raised;
+#endif
     if(active){
         if(zc.smooth<=zc.threshold/2 && sc.smooth<=sc.threshold/2){
             publish();

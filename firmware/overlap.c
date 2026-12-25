@@ -3,6 +3,9 @@
 // Keep the clipped peak path and smooth only for locating the valleys.
 // 96 pairs occupy 768 bytes. All amplitudes stay in Q16.16.
 static int z[96],s[96];
+#ifdef RECONSTRUCT
+const int *window_samples(int optical){return optical?s:z;}
+#endif
 
 void overlap_sample(int index,int impedance,int scatter){
     if(index<0 || index>=96)return;

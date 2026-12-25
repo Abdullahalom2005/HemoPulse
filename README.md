@@ -41,6 +41,8 @@ HemoPulse/
 │   ├── channel_sync.h        M2  Streaming alignment API
 │   ├── overlap.c             M2  Two-channel pulse separation
 │   ├── overlap.h             M2  Window and segment interface
+│   ├── reconstruction.c      M2  Two-template reconstruction and quality scoring
+│   ├── reconstruction.h      M2  Methods, quality flags and result types
 │   ├── dsp.c                 M2  Pulse features
 │   ├── dsp.h                 M2  Shared data types and API
 │   ├── fixed_point.h         M2  Q16.16 limits
@@ -54,6 +56,7 @@ HemoPulse/
 ├── simulation/
 │   ├── generate.py           M4  Team scenarios and labels
 │   ├── reference.py          M2  Default floating-point reference
+│   ├── advanced_reference.py M2  Independent floating-point DSP and fitting
 │   └── train_classifier.py   M3  Threshold training
 ├── tests/
 │   ├── bench.py              M4  Regression suite
@@ -62,6 +65,9 @@ HemoPulse/
 │   ├── stall.c               M1  Queue capacity and overflow
 │   ├── profile.c             M2  Host timing
 │   ├── build_dsp.py          M2  Isolated host builds
+│   ├── build_reconstruction.py M2 Generate weights and compile replay
+│   ├── reconstruct_host.c    M2  SQI rejection and diagnostics
+│   ├── verify_reconstruction.py M2 Synthetic controls and float checks
 │   ├── dsp_replay.c          M2  Optional calibration input
 │   ├── sync_challenge.py     M2  Pulse shapes, lag and shared noise
 │   ├── plot_sync.py          M2  Delay tracking figure
@@ -90,6 +96,9 @@ HemoPulse/
 │   ├── sync_validation.csv   M2  Separate seed comparison
 │   ├── overlap.csv           M2  Development overlap runs
 │   ├── overlap_validation.csv M2 Separate overlap seeds
+│   ├── reconstruction.csv    M2  Exact recovery and volume checks
+│   ├── quality_checks.csv    M2  Rejection controls
+│   ├── float_check.csv       M2  Per-scenario numerical differences
 │   └── dsp_challenge.csv     M2  Experimental comparison
 ├── vendor/                   M1  FreeRTOS sources and license
 ├── build.py                  M1  Default C, C++ and FreeRTOS builds
@@ -183,6 +192,50 @@ The [validation sweep](results/overlap_validation.csv) uses five seeds separate 
 The other pair and triple tests use separations of 62–86% of pulse width. The synthetic channels share the same timing here. Severe mixed streams had four additional triggers outside the scoring windows. Blanks had one trigger inside a window and four outside. Neither count increased with separation. On 40 non-overlap synchronization validation streams the guard and overlap executables produced identical frames.
 
 **Remaining work.** Validate unresolved-event flags and confidence with Member 3. Compare against an independent floating-point fit, including difficult same-class overlaps. Run a million-event stress suite with Member 4. The extra host BSS is 768 bytes and text grew by 2,572 bytes. Measure stack and worst-case capture cost before FreeRTOS integration with Member 1. Benchmark the final Cortex-M build if available.
+
+## Advanced reconstruction and signal quality (Member 2)
+
+This separate Windows host experiment runs after each captured window. It uses nominal gain 16 and bypasses the task queues. It does not establish real-time performance. The default FreeRTOS build and dashboard remain unchanged.
+
+    python tests/build_reconstruction.py
+    python tests/verify_reconstruction.py
+
+To inspect your own paired binary, run the following from Command Prompt. Use a quiet tail after the last pulse. The experiment writes ordinary CRC-framed UART data on stdout and diagnostic CSV rows on stderr.
+
+    build\reconstruct.exe build\input.bin > build\reconstruction.uart 2> build\quality.csv
+
+Each diagnostic row contains parent onset, component timestamp, method (0 original, 1 valley split, 2 fitted), SQI, reason mask, pass flag, original class and Q16.16 noise level. Component timestamps use the parent timestamp plus relative fitted spacing. The diagnostic file has no header. A final F frame invalidates all provisional counts.
+
+### How the fit works
+
+The original valley separator runs first. For unresolved windows the experimental fitter compares single and paired shapes on both channels. It searches Gaussian, split Gaussian and raised-cosine templates with even widths from 16 to 32 samples. The two components share width and shape. Integer least squares estimates separate channel amplitudes. A pair needs a large reduction in squared residual, sufficient amplitude and consistent optical evidence. For a small component beside a large one the rule assumes stronger relative scatter from the small component. These assumptions can fail on unfamiliar signals. Templates are generated offline. The C search uses integer operations with 64-bit intermediates.
+
+### What the tests found
+
+The [reconstruction results](results/reconstruction.csv) use seeds 71221, 75709, 83177, 93139 and 99877. Each row below covers 300 groups. Exact recovery requires the correct ordered labels in the scoring window. The stricter column also requires all heights to be within 15% of generator truth. Out-of-window triggers appear separately in the CSV.
+
+| Signal group | Exact | Also within 15% |
+|---|---:|---:|
+| Close red cells | 248 | 248 |
+| Buried platelet, matching shape family | 294 | 294 |
+| Buried platelet, variable shape and width | 24 | 5 |
+| Red cell and platelet under severe noise | 292 | 280 |
+| Three red cells | 229 | 229 |
+| Variable-shape single | 300 | 300 |
+
+All 900 off-axis controls retained the off-axis label. The variable-shape test deliberately varies widths continuously and changes tail curvature and relative component width. The sharp drop on buried platelets is a release risk. The prior valley-only results above use different seeds.
+
+### SQI and verification
+
+SQI is a 0–100 engineering heuristic. Scores below 60 cannot contribute to cell counts or histograms. The host keeps an off-axis label for diagnostics and converts other rejected labels to unknown. It sets rejected confidence to zero. Reason bits are 1 weak signal, 2 channel imbalance, 4 truncated window, 8 ADC fault, 16 unresolved rebound, 32 drift, 64 short pulse and 128 saturation. SQI measures signal quality and cannot guarantee correct decomposition. See the [six targeted controls](results/quality_checks.csv).
+
+The [independent Python reference](simulation/advanced_reference.py) consumes raw pairs, tracks drift and lag, detects pulses, splits valleys, fits analytic shapes by orthogonal projection and calculates quality and class. It does not import C decisions or generated weights. The [comparison](results/float_check.csv) matched 168 output events by exact timestamp across 18 test cases. Class, method and SQI agreed on that subset. Feature values differ, including a maximum width difference of about 0.8 microseconds. Both implementations share model assumptions, so agreement cannot establish accuracy on unfamiliar shapes.
+
+### Before merging
+
+1. Member 4 should replay independent shapes, variable channel ratios and noisy blanks. Investigate missed and extra events, including those outside scoring windows.
+2. Member 3 should review SQI penalties, confidence, overlap correction and how rejected windows affect quality flags. Member 5 should review the diagnostics format.
+3. Member 1 should measure worst-case cycles and stack usage. Run the million-event suite and FreeRTOS integration separately before treating this search as firmware-ready. Keep the host experiment opt-in until then.
 
 ## Data format
 Each sample pair contains two little-endian 16-bit words with 12-bit impedance and scatter. Nominal baseline is 512. Volume gain is 16 codes/fL. ADC rate is 5 MSPS per channel.

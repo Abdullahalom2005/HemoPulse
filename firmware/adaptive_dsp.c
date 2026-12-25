@@ -14,6 +14,9 @@ typedef struct {
 
 static Channel zc = {.base=512*Q, .noise=3*Q, .prev=512, .older=512};
 static Channel sc = {.base=512*Q, .noise=3*Q, .prev=512, .older=512};
+#ifdef RECONSTRUCT
+int window_noise(void){return zc.noise>sc.noise?zc.noise:sc.noise;}
+#endif
 static unsigned tick, confirm;
 static int shape_peak;
 static unsigned lag;
@@ -130,7 +133,7 @@ void capture(Sample x){
 #endif
     if(active){
         if(zc.smooth<=zc.threshold/2 && sc.smooth<=sc.threshold/2){
-#ifdef OVERLAP
+#if defined(OVERLAP) && !defined(RECONSTRUCT)
             Pulse parts[3];
             int count=overlap_split(&p,parts);
             if(count){

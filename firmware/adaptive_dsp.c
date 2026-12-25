@@ -142,31 +142,42 @@ static void impedance_only(void){
 // interval inflates its area and duration. Rebase only shifted channels.
 static unsigned plateau;
 static int level_z,level_s,shifted;
+static int low_z,high_z,low_s,high_s,total_z,total_s;
 static Pulse before_step;
 static int baseline_step(void){
     int z=zc.smooth,s=sc.smooth;
-    int mask=(z>=5*Q) | ((s>=5*Q)<<1);
-    if(!mask || z< -5*Q || s< -5*Q || z>64*Q || s>64*Q ||
-       (mask==3 && abs(z-s)>10*Q)){
+    // Decide which channel shifted from a full plateau. With +/-8 codes
+    // of noise the quiet channel can cross the old mask on individual samples.
+    if(z< -10*Q || s< -10*Q || z>64*Q || s>64*Q){
         plateau=0;
         return 0;
     }
-    if(!plateau || shifted!=mask || abs(z-level_z)>6*Q || abs(s-level_s)>6*Q){
+    if(!plateau || z-low_z>18*Q || high_z-z>18*Q ||
+       s-low_s>18*Q || high_s-s>18*Q){
         plateau=1;
-        shifted=mask;
         before_step=p;
-        level_z=z;
-        level_s=s;
+        total_z=low_z=high_z=z;
+        total_s=low_s=high_s=s;
         return 0;
     }
-    level_z+=(z-level_z)>>3;
-    level_s+=(s-level_s)>>3;
+    if(z<low_z)low_z=z;
+    if(z>high_z)high_z=z;
+    if(s<low_s)low_s=s;
+    if(s>high_s)high_s=s;
+    // 40 * 64 * Q fits in signed 32 bits.
+    total_z+=z;
+    total_s+=s;
     if(++plateau<40)return 0;
+    plateau=0;
+    level_z=total_z/40;
+    level_s=total_s/40;
+    int mask=(level_z>=5*Q) | ((level_s>=5*Q)<<1);
+    if(!mask || (mask==3 && abs(level_z-level_s)>10*Q))return 0;
+    shifted=mask;
     if(mask&1)zc.base+=level_z;
     if(mask&2)sc.base+=level_s;
     zc.sum=sc.sum=zc.smooth=sc.smooth=0;
     for(int i=0;i<4;i++)zc.history[i]=sc.history[i]=0;
-    plateau=0;
     return 1;
 }
 

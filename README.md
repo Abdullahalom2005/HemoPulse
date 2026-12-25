@@ -77,6 +77,7 @@ HemoPulse/
 │   ├── overlap_challenge.py  M2  Pair, triple and off-axis controls
 │   ├── plot_overlap.py       M2  Overlap replay examples
 │   ├── dsp_challenge.py      M2  DSP development signals and scoring
+│   ├── recovery_noise.py     M2  Noisy channel step and recovery delay sweep
 │   ├── review_asymmetric.py  M2  Single-channel steps and width comparison
 │   ├── overlap_owner.c       M2  Delayed-reader buffer checks
 │   ├── review_dsp.py         M2  Missing scatter and common baseline step regressions
@@ -265,6 +266,23 @@ Keep acquisition.c as the reference. Run `python tests/build_dsp.py` then `pytho
 **Width decision for Members 1 and 3.** A 20-sample rectangle at 5 MSPS lasts 4.0 µs. The reference gate spans 21 samples (4.2 µs), the adaptive gate 23 (4.6 µs). Both report gate duration. The four-sample smoothing path extends the trailing edge. Keep waveform length for indexing and agree on classifier width before integration. Review the 22- and 32-sample decision boundaries with labeled cases before changing thresholds or applying a correction.
 
 **Overlap ownership.** The experimental valley splitter has one 768-byte slot. The producer claims it on the first sample, cancels unconfirmed candidates and publishes the start timestamp before queueing. The single consumer must call overlap_split once for every queued dual-channel candidate, even if classification would reject it. It verifies the timestamp and releases the slot after reading. A busy slot preserves the earlier waveform and yields an unsplit later pulse. Track overlap_skipped separately from queue losses. The build runs a deterministic delayed-reader test. FreeRTOS still needs concurrent stress tests, target atomic support, queue sizing, stack measurements and a policy for skipped splits. The host-only reconstruction harness uses synchronous ownership separately.
+
+### Noisy recovery and pending team decisions
+
+After building the host replays, run `python tests/recovery_noise.py`. The sweep adds +40 codes midway through the second of five rectangular RBCs. The gap starts at that pulse’s falling edge. Each row covers two channels, four builds and eight seeds with uniform independent noise. Success requires five correctly timed RBCs, no extra events, zero flags and zero losses. This checks detection and counting only. It does not certify the recovered measurements.
+
+| Noise (codes) | Gap (samples) | 55cc3fd | Revised |
+|---|---:|---:|---:|
+| ±6 | 63 | 56/64 | 64/64 |
+| ±6 | 128 | 64/64 | 64/64 |
+| ±7 | 63 | 52/64 | 64/64 |
+| ±7 | 128 | 64/64 | 64/64 |
+| ±8 | 63 | 16/64 | 64/64 |
+| ±8 | 128 | 48/64 | 64/64 |
+
+The detector now selects the shifted channel from 40-sample means. Each smoothed channel must remain within an 18-code span for that interval. This avoids repeated restarts from isolated threshold crossings. Results are from a separate Windows fixture. Repeat the original Linux sweep, including smaller gaps, before integration.
+
+**Proposed policy for Members 1, 3 and 5, pending agreement.** Preserve raw detection counts separately from accepted class counts. Mark each recovery and each skipped waveform independently of ADC faults and queue losses. For a pulse crossing a step, retain the timestamp and detection, exclude contaminated features from histograms and derived statistics, and accept a class only if independent evidence supports it. Otherwise report unknown. Report skipped waveforms per eligible window alongside queue losses. Treat affected overlap counts as provisional until validated. Current firmware can still count a recovered pulse using biased features. No new UART bits or classifier thresholds have been assigned.
 
 ### Million-event host replay and profiling
 

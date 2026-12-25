@@ -70,6 +70,7 @@ HemoPulse/
 │   ├── million_dsp.c         M2  Stream one million synthetic events through capture
 │   ├── profile_reconstruction.c M2 Time the post-capture processing path
 │   ├── reconstruct_host.c    M2  SQI rejection and diagnostics
+│   ├── compare_reconstruction.py M2 Byte comparison against a saved host executable
 │   ├── verify_reconstruction.py M2 Synthetic controls and float checks
 │   ├── dsp_replay.c          M2  Optional calibration input
 │   ├── sync_challenge.py     M2  Pulse shapes, lag and shared noise
@@ -300,6 +301,21 @@ The full replay detected 999,953 of 1,000,000 events in 274.51 seconds. All 47 m
 The [CPU profile](results/dsp_cpu.csv) times reconstruction through statistics for six preloaded Gaussian windows using QueryPerformanceCounter. Each row averages 20 batches of 100 calls. The slowest batch mean is not a bound on an individual event. These combined times exceed the 50 µs burst interval even on the fastest case. Measure the classifier-only 15 µs requirement separately using tests/profile.c. Reduce search cost before deployment.
 
 The [MinGW object report](results/dsp_memory.csv) covers ten modules. Writable storage totals 3,560 bytes (220 data + 1,188 BSS + 2,152 common). Text and read-only data total 19,568 bytes. GCC reports 560 bytes for the reconstruction frame and 556 for the synchronization estimator. Individual frames exclude nested callees. These figures omit the host harness, runtime, final linker padding, task stacks and queues. Confirm the full SRAM budget from the target link map and stack high-water marks.
+
+### CPU optimization of the host-only reconstruction search
+
+The search first evaluates single templates. If one costs less than 400, even a perfect pair cannot meet the existing 400-unit improvement rule. The remaining search reuses shifted dot products, checks minimum amplitude before division and stops scoring once a candidate cannot win. The residual fallback still runs. No capture, classifier, width or SQI thresholds changed in this pass.
+
+The [Windows comparison](results/optimization.csv) uses MinGW -O2 and 2,000 iterations per preloaded window before and after the change from 86633a5. Isolated windows averaged 5.5–32.9 µs and pairs averaged 135.9–545.7 µs. These are means for reconstruction through statistics. Pair searches still exceed the 50 µs burst interval. The shift cache costs 468 bytes of local storage. GCC reports an 880-byte fit frame called from a 416-byte reconstruction frame, compared with the previous 560-byte inlined frame. See the [object report](results/optimized_memory.csv). Do not deploy this search on the capture task.
+
+The [updated offline replay](results/optimized_million.csv) took 66.252 seconds, including 83 ms for the 2,000-event burst. It detected 999,953 of one million events with four wrong labels. All misses were in overlapping pairs. Host timings vary with load. This run does not establish worst-case latency or concurrent scheduling.
+
+To reproduce the comparison, preserve reconstruct.exe from 86633a5 as build/before_opt.exe before rebuilding. The byte comparison covered 86 streams and 7,850 events including UART frames and SQI diagnostics.
+
+    python tests/build_million.py
+    python tests/compare_reconstruction.py build/before_opt.exe
+    python tests/verify_reconstruction.py
+    .\build\million_dsp.exe
 
 ### Before merging
 

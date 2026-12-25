@@ -23,45 +23,88 @@ static int fit_pair(Pulse p,Pulse out[3]){
     int single=INT_MAX;
     Fit best={.cost=INT_MAX};
     const int *z=window_samples(0),*s=window_samples(1);
-    for(int m=0;m<(int)(sizeof templates/sizeof templates[0]);m++){
-        int width=16+2*(m/3);
-        const int *v=templates[m];
-        for(int off=-7;off<=0;off++){
-            for(int gap=0;gap<width;gap++){
-                if(gap && gap<4)continue;
-                int tail=off+width+gap;
-                if(tail>p.n+4 || tail<p.n-9)continue;
-                int64_t aa=0,bb=0,ab=0,az=0,bz=0,as=0,bs=0;
-                for(int i=0;i<p.n;i++){
-                    int a=weight(v,i-off), b=gap?weight(v,i-off-gap):0;
-                    int u=(z[i]+Q/2)/Q,w=(s[i]+Q/2)/Q;
-                    aa+=a*a; bb+=b*b; ab+=a*b;
-                    az+=a*u; bz+=b*u; as+=a*w; bs+=b*w;
+    // Single fits establish the maximum acceptable pair cost. A pair
+    // cannot save 400 units when a single already costs less than 400.
+    for(int paired=0;paired<=1;paired++){
+        for(int m=0;m<(int)(sizeof templates/sizeof templates[0]);m++){
+            int width=16+2*(m/3);
+            const int *v=templates[m];
+            // Cache each shifted basis once per template. Each 32-bit
+            // projection is bounded by 32 * 256 * 4096 ADC-weight units.
+            typedef struct {int energy,z,s;} Projection;
+            Projection cache[39];
+            int lo=p.n-9-width,hi=p.n+4-width;
+            if(hi< -7 || lo>(paired?width-1:0))continue;
+            int end=paired && hi>0 ? (hi<width?hi:width-1) : 0;
+            for(int shift=-7;shift<=end;shift++){
+                if(!paired && (shift<lo || shift>hi))continue;
+                if(paired && shift>0 && shift<lo)continue;
+                Projection dot={0};
+                int stop=shift+width<p.n?shift+width:p.n;
+                for(int i=shift>0?shift:0;i<stop;i++){
+                    int a=v[i-shift];
+                    dot.energy+=a*a;
+                    dot.z+=a*((z[i]+Q/2)/Q);
+                    dot.s+=a*((s[i]+Q/2)/Q);
                 }
-                if(!gap)bb=1;
-                int64_t den=aa*bb-ab*ab;
-                if(den<=0 || den<aa*bb/12)continue;
-                Fit f={.index=m,.offset=off,.gap=gap};
-                f.h[0]=amplitude(az*bb-bz*ab,den);
-                f.optical[0]=amplitude(as*bb-bs*ab,den);
-                f.h[1]=amplitude(bz*aa-az*ab,den);
-                f.optical[1]=amplitude(bs*aa-as*ab,den);
-                if(gap && (f.h[0]<24*Q || f.h[1]<24*Q ||
-                           f.optical[0]<16*Q || f.optical[1]<16*Q))continue;
-                for(int i=0;i<p.n;i++){
-                    int a=weight(v,i-off),b=weight(v,i-off-gap);
-                    int dz=(int)((z[i]-((int64_t)a*f.h[0]+(int64_t)b*f.h[1])/256)/Q);
-                    int ds=(int)((s[i]-((int64_t)a*f.optical[0]+(int64_t)b*f.optical[1])/256)/Q);
-                    f.cost=sat((int64_t)f.cost+dz*dz+ds*ds);
-                    if(f.cost>(gap?best.cost:single))break;
-                }
-                if(!gap && f.cost<single)single=f.cost;
-                if(gap && f.cost<best.cost)best=f;
+                cache[shift+7]=dot;
             }
+            for(int off=-7;off<=0;off++){
+                int first=paired?(lo-off>4?lo-off:4):0;
+                int last=paired?(hi-off<width?hi-off:width-1):0;
+                if(first>last || (!paired && (off<lo || off>hi)))continue;
+                Projection a=cache[off+7];
+                for(int gap=first;gap<=last;gap++){
+                    Projection b=paired?cache[off+gap+7]:(Projection){1,0,0};
+                    int cross=0;
+                    if(paired){
+                        int stop=off+width<p.n?off+width:p.n;
+                        for(int i=off+gap>0?off+gap:0;i<stop;i++)
+                            cross+=v[i-off]*v[i-off-gap];
+                    }
+                    int64_t product=(int64_t)a.energy*b.energy;
+                    int64_t den=product-(int64_t)cross*cross;
+                    if(den<=0 || den<product/12)continue;
+                    Fit f={.index=m,.offset=off,.gap=gap};
+                    int64_t az=a.z,as=a.s,bz=b.z,bs=b.s;
+                    int64_t h0=az*b.energy-bz*cross, s0=as*b.energy-bs*cross;
+                    int64_t h1=bz*a.energy-az*cross, s1=bs*a.energy-as*cross;
+                    // Compare unscaled numerators before expensive divisions.
+                    if(paired && (h0*256<24*den || h1*256<24*den ||
+                                  s0*256<16*den || s1*256<16*den))continue;
+                    f.h[0]=amplitude(h0,den);
+                    f.optical[0]=amplitude(s0,den);
+                    if(paired){
+                        f.h[1]=amplitude(h1,den);
+                        f.optical[1]=amplitude(s1,den);
+                        if(!f.h[0] || !f.h[1] || !f.optical[0] || !f.optical[1])continue;
+                    }
+                    int limit=paired?best.cost:single;
+                    for(int i=0;i<p.n;i++){
+                        int u=weight(v,i-off),w=weight(v,i-off-gap);
+                        int dz=(int)((z[i]-((int64_t)u*f.h[0]+(int64_t)w*f.h[1])/256)/Q);
+                        int ds=(int)((s[i]-((int64_t)u*f.optical[0]+(int64_t)w*f.optical[1])/256)/Q);
+                        f.cost=sat((int64_t)f.cost+dz*dz+ds*ds);
+                        if(f.cost>=limit)break;
+                    }
+                    if(f.cost>=limit)continue;
+                    if(paired)best=f;
+                    else{
+                        single=f.cost;
+                        if(single<400)return 0;
+                    }
+                }
+            }
+        }
+        if(!paired){
+            // Exclusive bound. Preserve the first match when costs tie.
+            best.cost=p.n*160+1;
+            if(single-399<best.cost)best.cost=single-399;
+            if((single-1)/3+1<best.cost)best.cost=(single-1)/3+1;
         }
     }
     // Reject weak improvements, extrapolated peaks and poorly fitting shapes.
-    if(best.cost>p.n*160 || best.cost*3>=single || single-best.cost<400)return 0;
+    if(!best.gap || best.cost>p.n*160 || best.cost*3>=single || single-best.cost<400)return 0;
     // A broad single peak can fit a sum of two narrower templates. Without
     // a clear rebound require independent evidence from the optical ratio.
     int64_t x=(int64_t)best.h[0]*best.optical[1], y=(int64_t)best.h[1]*best.optical[0];

@@ -3,6 +3,17 @@
 #include "FreeRTOS.h"
 #include "task.h"
 static TaskHandle_t classify,telemetry;
+#ifdef HP_WIN32_IDLE_STARTUP
+static TaskHandle_t capture_task;
+static unsigned idle_ready;
+void vApplicationIdleHook(void){
+ if(capture_task != NULL && !READ(idle_ready)){
+   /* Set once before giving. Capture may immediately preempt Idle. */
+   WRITE(idle_ready,1u);
+   xTaskNotifyGive(capture_task);
+ }
+}
+#endif
 static StaticTask_t control[3];
 static StackType_t stacks[3][384];
 #endif
@@ -18,6 +29,13 @@ static unsigned put,get,txlost;
 static volatile int done,finished;
 static void Pulse_ISR_Task(void *arg){
  (void)arg;
+#ifdef HP_WIN32_IDLE_STARTUP
+ /* Let the native Idle thread finish startup before the first DMA batch.
+    All other tasks must block at startup. Reserve Capture slot 0 until ready. */
+ while(!READ(idle_ready)){
+   ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+ }
+#endif
  for(unsigned block=0;;block++){
    Sample *buf=dma[block%2];
    /* A whole-item fread hides a trailing 1-3 bytes. */
@@ -96,7 +114,12 @@ int main(int argc,char **argv){
 #ifdef RTOS
  telemetry=xTaskCreateStatic(Telemetry_Task,"UART",384,NULL,1,stacks[0],control);
  classify=xTaskCreateStatic(Classify_Task,"DSP",384,NULL,2,stacks[1],control+1);
+#ifdef HP_WIN32_IDLE_STARTUP
+ capture_task=xTaskCreateStatic(Pulse_ISR_Task,"ADC",384,NULL,3,stacks[2],control+2);
+ if(!capture_task || !classify || !telemetry)return 4;
+#else
  xTaskCreateStatic(Pulse_ISR_Task,"ADC",384,NULL,3,stacks[2],control+2);
+#endif
  vTaskStartScheduler();return 3;
 #else
  while(1){Pulse_ISR_Task(NULL);Classify_Task(NULL);Telemetry_Task(NULL);}

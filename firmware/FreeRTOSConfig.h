@@ -1,5 +1,10 @@
 #define configUSE_PREEMPTION 1
+#if defined(RTOS) && defined(_WIN32) && !defined(STALL_TEST)
+#define HP_WIN32_IDLE_STARTUP 1
+#define configUSE_IDLE_HOOK 1
+#else
 #define configUSE_IDLE_HOOK 0
+#endif
 #define configUSE_TICK_HOOK 0
 #define configCPU_CLOCK_HZ 480000000UL
 #define configTICK_RATE_HZ 1000

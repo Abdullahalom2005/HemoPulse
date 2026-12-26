@@ -59,7 +59,8 @@ static void Telemetry_Task(void *arg){
    while(get!=READ(put)){emit(tx[get%HP_CAPACITY]);WRITE(get,get+1);}
    if(finished && get==READ(put)){
      summary(fault,peak,lost+txlost);
-     exit(ferror(stdin)||lost||txlost?1:0);
+     exit(ferror(stdin)||lost||txlost||
+          ((fault|stats.flags)&(CAPTURE_STALLED|INPUT_ERROR|NO_WAVE))?1:0);
    }
 #ifndef RTOS
    return;

@@ -148,7 +148,7 @@ static int baseline_step(void){
     int z=zc.smooth,s=sc.smooth;
     // Decide which channel shifted from a full plateau. With +/-8 codes
     // of noise the quiet channel can cross the old mask on individual samples.
-    if(z< -10*Q || s< -10*Q || z>64*Q || s>64*Q){
+    if(z< -10*Q || s< -10*Q || z>128*Q || s>128*Q){
         plateau=0;
         return 0;
     }
@@ -164,13 +164,18 @@ static int baseline_step(void){
     if(z>high_z)high_z=z;
     if(s<low_s)low_s=s;
     if(s>high_s)high_s=s;
-    // 40 * 64 * Q fits in signed 32 bits.
+    // 112 * 128 * Q fits in signed 32 bits.
     total_z+=z;
     total_s+=s;
-    if(++plateau<40)return 0;
+    // Large common steps must outlast every supported pulse. Keep the
+    // shorter confirmation interval for the existing small-step recovery.
+    plateau++;
+    if(plateau!=40 && plateau!=112)return 0;
+    if(plateau==40 && (total_z>40*64*Q || total_s>40*64*Q))return 0;
+    level_z=total_z/(int)plateau;
+    level_s=total_s/(int)plateau;
     plateau=0;
-    level_z=total_z/40;
-    level_s=total_s/40;
+    if((level_z>64*Q || level_s>64*Q) && abs(level_z-level_s)>10*Q)return 0;
     int mask=(level_z>=5*Q) | ((level_s>=5*Q)<<1);
     if(!mask || (mask==3 && abs(level_z-level_s)>10*Q))return 0;
     shifted=mask;
@@ -240,7 +245,11 @@ void capture(Sample x){
             else overlap_cancel();
 #endif
             active=0;
-        }else accumulate(&p);
+        }else{
+            // A later plausible plateau must never erase a prolonged blind interval.
+            if(tick-p.start>=160)fault|=CAPTURE_STALLED|UNRELIABLE;
+            accumulate(&p);
+        }
     }else if(zc.smooth>=zc.threshold && sc.smooth>=sc.threshold){
         orphan.n=wait_s=0;
         if(!confirm)pending=(Pulse){.start=tick>=lag+2 ? tick-lag-2 : 0};

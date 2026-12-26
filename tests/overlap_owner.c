@@ -14,7 +14,7 @@ int main(void){
     Pulse old={.start=20,.n=30},next={.start=80,.n=30},parts[3];
     overlap_sample(0,Q,Q);
     overlap_cancel();
-    pair(old.start);
+    for(int i=0;i<WAVE_SLOTS;i++)pair(old.start+i);
     for(int i=0;i<30;i++)overlap_sample(i,0,0);
     overlap_seal(next.start);
     assert(overlap_skipped()==1);
@@ -22,6 +22,10 @@ int main(void){
     assert(overlap_split(&old,parts)==2);
     assert(parts[0].h==640*Q && parts[1].h==640*Q);
     assert(!overlap_split(&old,parts));
+    for(int i=1;i<WAVE_SLOTS;i++){
+        old.start++;
+        assert(overlap_split(&old,parts)==2);
+    }
     pair(next.start);
     assert(overlap_split(&next,parts)==2);
     return 0;

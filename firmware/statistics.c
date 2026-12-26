@@ -4,6 +4,8 @@ void record_event(Event e){
  Stats *b=&stats;
  b->total++;
  b->flags|=e.qc;
+ // The window limit was reached without a confirmed baseline recovery.
+ if(e.w>=WINDOW_LIMIT*Q/5 && !(e.qc&RECOVERED))b->flags|=CAPTURE_STALLED;
  track_timing(b,e);
  if(e.qc&(UNRELIABLE|NO_WAVE))return;
  if(e.h<=0 || e.h>=256*Q)return;
@@ -36,7 +38,7 @@ void summary(int flags,unsigned depth,unsigned lost){
  if(lost)flags|=LOSS;
  // Missing waveform evidence is distinct from queue loss, but reporting
  // only the surviving cells would silently understate the run count.
- if(flags&(ZFAIL|SFAIL|LOSS|NO_WAVE)){frame("F,%u,%u,%u",flags,depth,lost);return;}
+ if(flags&(ZFAIL|SFAIL|LOSS|NO_WAVE|INPUT_ERROR|CAPTURE_STALLED)){frame("F,%u,%u,%u",flags,depth,lost);return;}
  int m=b->sized[0]?b->sum[0]/b->sized[0]:0;
  int v=b->sized[1]?b->sum[1]/b->sized[1]:0;
  int64_t variance=m?b->sq/b->sized[0]*Q-(int64_t)m*m:0;

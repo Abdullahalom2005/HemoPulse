@@ -33,7 +33,7 @@ int main(int argc,char **argv){
     Sample block[32];
     size_t bytes;
     while((bytes=fread(block,1,sizeof block,f))){
-        if(bytes%sizeof(Sample)){fclose(f);return 2;}
+        if(bytes%sizeof(Sample))fault|=INPUT_ERROR;
         unsigned n=bytes/sizeof(Sample);
         for(unsigned i=0;i<n;i++){
             capture(block[i]);
@@ -41,7 +41,7 @@ int main(int argc,char **argv){
         }
         service_sync(block,n);
     }
-    if(bytes || ferror(f)){fclose(f);return 2;}
+    if(ferror(f))fault|=INPUT_ERROR;
     fclose(f);
     if(active)finish(1);
     summary(fault,0,0);

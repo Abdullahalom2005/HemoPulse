@@ -8,31 +8,34 @@ static Pulse pulse(int fl,int n){
     int h=fl*GAIN*Q;
     return (Pulse){.n=n,.h=h,.s=h*2/3,.sum=(int64_t)h*n/2};
 }
-static void delayed_reader(void){
+static void delayed_reader(int interval){
     // Three batches with 16, 16 and 17 pulses. Hold the consumer until
-    // the end of each batch so only its first waveform remains available.
+    // the selected service interval.
     for(int block=0;block<3;block++){
         for(int i=0;i<4096;i++){
             int high=i%240>=40 && i%240<60 && i/240<16+(block==2);
             capture((Sample){512+1440*high,512+960*high});
-        }
-        while(out!=in){
-            Pulse source=ring[out%HP_CAPACITY],parts[3];
-            WRITE(out,out+1);
-            if(!source.qc)assert(!overlap_split(&source,parts));
-            Event e=decide(source);
-            if(source.qc&NO_WAVE)assert(e.kind==UNKNOWN && e.confidence==0);
-            record_event(e);
+            if((i+1)%interval)continue;
+            while(out!=in){
+                Pulse source=ring[out%HP_CAPACITY],parts[3];
+                WRITE(out,out+1);
+                if(!source.qc)assert(!overlap_split(&source,parts));
+                Event e=decide(source);
+                if(source.qc&NO_WAVE)assert(e.kind==UNKNOWN && e.confidence==0);
+                record_event(e);
+            }
         }
     }
-    assert(!lost && overlap_skipped()==46 && stats.total==49);
-    assert(stats.count[0]==3 && stats.sized[0]==3 && (stats.flags&NO_WAVE));
+    unsigned expected=interval==4096?49-3*WAVE_SLOTS:0;
+    assert(!lost && overlap_skipped()==expected && stats.total==49);
+    assert(stats.count[0]==49-expected && stats.sized[0]==49-expected);
+    assert(!!(stats.flags&NO_WAVE)==!!expected);
     summary(0,peak,lost);
     stats=(Stats){0};
 }
 int main(int argc,char **argv){
-    (void)argv;
-    if(argc==2){delayed_reader();return 0;}
+
+    if(argc==2){delayed_reader(argv[1][0]=='d'?4096:atoi(argv[1]));return 0;}
     assert(sizeof(Pulse)==32 && sizeof(Event)==32);
     Pulse p=pulse(90,21);
     p.rise=p.h/3;

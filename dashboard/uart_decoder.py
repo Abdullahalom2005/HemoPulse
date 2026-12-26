@@ -17,5 +17,6 @@ def decode(data):
 def flags(mask):
     names=['Impedance fault','Scatter fault','Impedance drift','Scatter drift',
            'Clog','Dilution suggested','Low MCV','High MCV','High RDW','Data loss',
-           'Baseline recovery','Count without sizing','Waveform unavailable','Unreliable measurement']
+           'Baseline recovery','Count without sizing','Waveform unavailable','Unreliable measurement',
+           'Input error','Capture stalled']
     return ', '.join(name for i,name in enumerate(names) if mask&(1<<i)) or 'No flags'

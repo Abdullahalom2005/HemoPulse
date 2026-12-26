@@ -26,7 +26,7 @@ static int replay_main(int argc,char **argv){
     Sample buf[32];
     size_t bytes;
     while((bytes=fread(buf,1,sizeof buf,f))){
-        if(bytes%sizeof(Sample)){fclose(f);return 2;}
+        if(bytes%sizeof(Sample))fault|=INPUT_ERROR;
         unsigned n=bytes/sizeof(Sample),i=0;
         while(i<n){
             do{capture(buf[i++]);}while(i<n && in==out);
@@ -43,8 +43,9 @@ static int replay_main(int argc,char **argv){
         publish();
         consume();
     }
+    if(error)fault|=INPUT_ERROR;
     summary(fault,peak,lost);
-    return error || lost;
+    return error || lost || ((fault|stats.flags)&(CAPTURE_STALLED|INPUT_ERROR|NO_WAVE));
 }
 #else
 #define main replay_main

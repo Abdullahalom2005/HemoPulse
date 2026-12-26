@@ -118,7 +118,7 @@ def quality_tests(path):
         data=PAIR.pack(512,512)*100+PAIR.pack(z,s)*n+PAIR.pack(512,512)*tail
         events,diag,trailer=replay(data,path)
         assert diag and all(d[4]&mask and not d[5] for d in diag)
-        assert trailer[0]=='F' if mask==8 else trailer[6:8]==[0,0]
+        assert trailer[0]=='F' if mask==8 or n>=96 else trailer[6:8]==[0,0]
         checks.append([z,s,n,tail,diag[0][3],diag[0][4],diag[0][5],trailer[0]])
     # A weak plateau crosses the trigger but has poor signal-to-noise.
     # Exercise the SQI independently of template selection and the classifier.

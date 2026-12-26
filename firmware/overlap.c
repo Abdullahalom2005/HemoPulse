@@ -1,44 +1,44 @@
 #include "overlap.h"
 
-// Keep the clipped peak path and smooth only for locating the valleys.
-// 96 pairs occupy 768 bytes. All amplitudes stay in Q16.16.
-static int z[96],s[96];
 #ifdef RECONSTRUCT
+static int z[96],s[96];
 const int *window_samples(int optical){return optical?s:z;}
 #else
-// A busy slot degrades to an unsplit Pulse. Never wait in capture or
-// replace a waveform while the consumer is finding valleys.
-enum { FREE, WRITING, READY, READING };
-static unsigned owner,stamp,skipped;
-static int writing;
-static int transition(unsigned from,unsigned to){
-    return __atomic_compare_exchange_n(&owner,&from,to,0,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED);
-}
+// Single producer and single FIFO consumer. Producer owns put and writing.
+// Consumer owns take and the two read pointers. Publish ready before
+// enqueueing the Pulse and return the slot only after the last sample read.
+typedef struct { int z[96],s[96]; unsigned stamp,ready; } Slot;
+static Slot slots[WAVE_SLOTS];
+static unsigned put,take,skipped;
+static Slot *writing;
+static const int *z,*s;
+
 int overlap_seal(unsigned start){
     if(!writing){
         __atomic_fetch_add(&skipped,1,__ATOMIC_RELAXED);
         return 0;
     }
-    stamp=start;
-    writing=0;
-    __atomic_store_n(&owner,READY,__ATOMIC_RELEASE);
+    writing->stamp=start;
+    __atomic_store_n(&writing->ready,1,__ATOMIC_RELEASE);
+    if(++put==WAVE_SLOTS)put=0;
+    writing=NULL;
     return 1;
 }
-void overlap_cancel(void){
-    if(writing)__atomic_store_n(&owner,FREE,__ATOMIC_RELEASE);
-    writing=0;
-}
+void overlap_cancel(void){writing=NULL;}
 unsigned overlap_skipped(void){return __atomic_load_n(&skipped,__ATOMIC_RELAXED);}
 #endif
 
 void overlap_sample(int index,int impedance,int scatter){
     if(index<0 || index>=96)return;
 #ifndef RECONSTRUCT
-    if(!index)writing=transition(FREE,WRITING);
+    if(!index)writing=__atomic_load_n(&slots[put].ready,__ATOMIC_ACQUIRE)?NULL:&slots[put];
     if(!writing)return;
-#endif
+    writing->z[index]=impedance>0?impedance:0;
+    writing->s[index]=scatter>0?scatter:0;
+#else
     z[index]=impedance>0?impedance:0;
     s[index]=scatter>0?scatter:0;
+#endif
 }
 
 static int envelope(const int *v,int i,int n){
@@ -114,18 +114,18 @@ static int find_parts(const Pulse *source,Pulse parts[3],int require_signature){
 
 int overlap_split(const Pulse *source,Pulse parts[3]){
 #ifndef RECONSTRUCT
-    if(!transition(READY,READING))return 0;
-    if(stamp!=source->start){
-        __atomic_store_n(&owner,READY,__ATOMIC_RELEASE);
-        return 0;
-    }
+    Slot *slot=&slots[take];
+    if(!__atomic_load_n(&slot->ready,__ATOMIC_ACQUIRE) || slot->stamp!=source->start)return 0;
+    z=slot->z;
+    s=slot->s;
 #endif
     // Two distinct valleys provide extra evidence unavailable in a doublet.
     // For a single valley, keep the optical ambiguity check.
     int count=find_parts(source,parts,0);
     if(count==2)count=find_parts(source,parts,1);
 #ifndef RECONSTRUCT
-    __atomic_store_n(&owner,FREE,__ATOMIC_RELEASE);
+    __atomic_store_n(&slot->ready,0,__ATOMIC_RELEASE);
+    if(++take==WAVE_SLOTS)take=0;
 #endif
     return count;
 }

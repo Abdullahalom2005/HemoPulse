@@ -1,5 +1,5 @@
 """DMA-3Z. Non-runnable ARM sizing link, NOT a board image. Run from repo root.
-Uses actual kernel C, desktop task entry points and standard newlib. No Win32
+Uses actual kernel C, desktop task entry points and newlib-nano. No Win32
 port. The ABI shim has no scheduler, context switches, port state or startup.
 Input file preload is desktop-only and excluded from the modeled target heap.
 The file/stdio calls themselves remain linked. Never flash the output.
@@ -121,12 +121,16 @@ def audit(tmp,cpu,mode,args,output):
     image=tmp/'layout.elf'
     roots=['main','xTaskIncrementTick','vTaskSwitchContext','vApplicationIdleHook']
     if adaptive:roots.append('vApplicationTickHook')
-    link=[CC,*common,'-nostdlib','-Wl,--gc-sections','-T',tmp/'layout.ld',
+    link=[CC,*common,'--specs=nano.specs','-nostdlib','-Wl,--gc-sections','-T',tmp/'layout.ld',
           '-Wl,-Map='+str(prefix.with_suffix('.map')),*['-Wl,-u,'+s for s in roots],
           *objects,'-Wl,--start-group','-lgcc','-lc','-lnosys','-Wl,--end-group','-o',image]
     result=sp.run(link,capture_output=True,text=True)
     prefix.with_suffix('.log').write_text(result.stdout+result.stderr)
     require(result.returncode==0,result.stderr[-2400:])
+    names=sp.check_output(['arm-none-eabi-nm',image],text=True)
+    floats=re.findall(r'\b(__aeabi_(?:[fd]\w+|u?[il]2[fd])|_dtoa_r)\b',names)
+    require(not floats,('floating-point code linked',floats[:4]))
+    print('Float helpers in linked image:',len(floats))
     rw,rom,syms=inspect(image)
     def size(key):
         return sum(v for k,v in syms.items() if k==key or k.endswith('.'+key))
@@ -167,7 +171,7 @@ def main():
     Path('build').mkdir(exist_ok=True)
     output=Path(mkdtemp(dir='build',prefix='dma3z_')).resolve()
     print('Maps, frames and linker logs:',output,flush=True)
-    print('ARM32 layout shim only. No executable board port or startup. Link uses standard newlib.')
+    print('ARM32 layout shim only. No executable board port or startup. Link uses newlib-nano.')
     print('MSP and heap are assumptions, not high-water measurements. Host input allocation excluded.')
     totals=[]
     with TemporaryDirectory(prefix='hp3z_') as d:

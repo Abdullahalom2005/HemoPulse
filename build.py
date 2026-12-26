@@ -8,6 +8,20 @@ flags=['-O2','-std=c11','-Ifirmware']
 # Optional desktop-only replay. Use separate executables and compile all
 # kernel units with the same indexed notification configuration.
 import sys
+if sys.argv[1:] == ['--adaptive-independent']:
+    # Replay files are preloaded on the desktop before the scheduler starts.
+    opts=['-DHP_ADAPTIVE_INDEPENDENT','-DDSP_EXPERIMENT','-DDSP_FAST',
+          '-DAUTO_SYNC','-DSHARED_GUARD','-DOVERLAP','-DWAVE_SLOTS=3']
+    units=['firmware/'+name+'.c' for name in
+           'main adaptive_dsp channel_sync overlap dsp calibration classifier statistics anomaly uart ring_buffer'.split()]
+    run('gcc',*flags,*opts,*units,'-o','build/hp_independent_host.exe')
+    if sys.platform=='win32':
+        run('gcc',*flags,*opts,'-DRTOS','-Ivendor/include','-Ivendor/win',*units,
+            'vendor/tasks.c','vendor/list.c','vendor/queue.c','vendor/win/port.c',
+            '-lwinmm','-o','build/hp_independent_rtos.exe')
+    sys.exit(0)
+if '--adaptive-independent' in sys.argv:
+    raise SystemExit('Use --adaptive-independent alone')
 if sys.argv[1:] in (['--adaptive-replay'], ['--adaptive-replay','--fast']):
     fast='--fast' in sys.argv
     stem='build/hp_adaptive_fast_' if fast else 'build/hp_adaptive_'

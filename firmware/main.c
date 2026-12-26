@@ -15,12 +15,18 @@
 static int pair_due(unsigned j,unsigned n);
 #endif
 #include "acquisition.h"
-#ifdef HP_ADAPTIVE_REPLAY
-/* Desktop file replay only. No hardware DMA pacing or throughput claim. */
+#if defined(HP_ADAPTIVE_INDEPENDENT) && (defined(HP_ADAPTIVE_REPLAY) || defined(HP_REPLAY_BATCH_ACK))
+#error Independent acquisition cannot use replay credits
+#endif
+#if defined(HP_ADAPTIVE_REPLAY) || defined(HP_ADAPTIVE_INDEPENDENT)
+#define HP_ADAPTIVE_PIPELINE
+#endif
+#ifdef HP_ADAPTIVE_PIPELINE
+/* Desktop experiments only. No hardware timing claim. */
 #if !defined(DSP_EXPERIMENT) || !defined(AUTO_SYNC) || !defined(SHARED_GUARD) || !defined(OVERLAP) || defined(RECONSTRUCT) || defined(HP_DMA_VIRTUAL) || defined(STALL_TEST)
 #error Invalid adaptive replay configuration
 #endif
-#if defined(RTOS) && !defined(HP_REPLAY_BATCH_ACK)
+#if defined(RTOS) && defined(HP_ADAPTIVE_REPLAY) && !defined(HP_REPLAY_BATCH_ACK)
 #error Adaptive RTOS replay needs the finite-file producer
 #endif
 #include "channel_sync.h"
@@ -92,7 +98,7 @@ static int dma_consume(unsigned block){
  if(block!=consumed || READ(h->state)!=DMA_READY)return 0;
  WRITE(h->state,DMA_READING);
  const Sample *buf=dma[block%2];
-#ifdef HP_ADAPTIVE_REPLAY
+#ifdef HP_ADAPTIVE_PIPELINE
  /* Capture owns the baseline and this half until DMA_FREE. Match the
     synchronous reference's 32-pair sync cadence, including short tails. */
  unsigned used=0;
@@ -125,7 +131,9 @@ static int dma_consume(unsigned block){
  return 1;
 }
 
-#ifdef HP_REPLAY_BATCH_ACK
+#ifdef HP_ADAPTIVE_INDEPENDENT
+#include "independent.inc"
+#elif defined(HP_REPLAY_BATCH_ACK)
 /* Finite file replay only. Compile ALL kernel units with two notification
    entries. Backpressure belongs to Feed, never to a hardware DMA source.
    The source runs above the three application tasks. On one core Capture
@@ -294,7 +302,7 @@ void Classify_Task(void *arg){
    if(token!=READ(cls_seq)+1u)exit(5);
 #endif
    while(out!=READ(in)){
-#ifdef HP_ADAPTIVE_REPLAY
+#ifdef HP_ADAPTIVE_PIPELINE
      Pulse source=ring[out%HP_CAPACITY],parts[3];
      int count=source.s && !source.qc ? overlap_split(&source,parts) : 0;
      if(!count)parts[count++]=source;
@@ -313,6 +321,8 @@ void Classify_Task(void *arg){
 #ifdef HP_REPLAY_BATCH_ACK
    WRITE(finished,READ(done) && out==READ(in));
    WRITE(cls_seq,token);
+#elif defined(HP_ADAPTIVE_INDEPENDENT)
+   WRITE(finished,READ(done) && out==READ(in));
 #else
    finished=done && out==READ(in);
 #endif
@@ -342,12 +352,24 @@ static void Telemetry_Task(void *arg){
 #ifdef HP_REPLAY_BATCH_ACK
    if(READ(finished) && get==READ(put)){
      if(!READ(producer_stopped) || token!=READ(cap_seq))exit(5);
+#elif defined(HP_ADAPTIVE_INDEPENDENT)
+   if(READ(finished) && get==READ(put)){
 #else
    if(finished && get==READ(put)){
 #endif
-#ifdef HP_ADAPTIVE_REPLAY
+#ifdef HP_ADAPTIVE_PIPELINE
      fprintf(stderr,"ADAPT skip=%u cap=%u tx=%u total=%u peak=%u\n",
              overlap_skipped(),lost,txlost,stats.total,peak);
+#endif
+#ifdef HP_ADAPTIVE_INDEPENDENT
+     if(!READ(source_stopped) || READ(halves[0].state)!=DMA_FREE ||
+        READ(halves[1].state)!=DMA_FREE)exit(5);
+     if(overrun_state){
+       fprintf(stderr,"OVR block=%u state=%s\n",produced,
+               overrun_state==DMA_READY?"READY":"READING");
+       frame("F,%u,%u,%u",fault|stats.flags|LOSS,peak,lost+txlost);
+       exit(8);
+     }
 #endif
      /* Drain completed events before invalidating the run. */
      if(fault&INPUT_ERROR){
@@ -502,7 +524,9 @@ int main(int argc,char **argv){
 }
 #elif !defined(STALL_TEST)
 int main(int argc,char **argv){
-#ifdef HP_REPLAY_BATCH_ACK
+#ifdef HP_ADAPTIVE_INDEPENDENT
+ if(argc!=2 || !load_source(argv[1]))return 2;
+#elif defined(HP_REPLAY_BATCH_ACK)
  if(argc!=2)return 2;
  if(argv[1][0]=='-' && !argv[1][1]){
    if(_setmode(0,_O_BINARY)==-1)return 2;
@@ -529,7 +553,12 @@ int main(int argc,char **argv){
 #endif
  vTaskStartScheduler();return 3;
 #else
+#ifdef HP_ADAPTIVE_INDEPENDENT
+ independent_host();
+ return 5;
+#else
  while(1){Pulse_ISR_Task(NULL);Classify_Task(NULL);Telemetry_Task(NULL);}
+#endif
 #endif
 }
 

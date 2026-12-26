@@ -5,7 +5,11 @@
 #else
 #define configUSE_IDLE_HOOK 0
 #endif
+#ifdef HP_ADAPTIVE_INDEPENDENT
+#define configUSE_TICK_HOOK 1
+#else
 #define configUSE_TICK_HOOK 0
+#endif
 #define configCPU_CLOCK_HZ 480000000UL
 #define configTICK_RATE_HZ 1000
 #define configMAX_PRIORITIES 5

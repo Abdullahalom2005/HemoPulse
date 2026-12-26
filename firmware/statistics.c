@@ -4,8 +4,10 @@ void record_event(Event e){
  Stats *b=&stats;
  b->total++;
  b->flags|=e.qc;
- // The window limit was reached without a confirmed baseline recovery.
+#ifndef DSP_EXPERIMENT
+ // Legacy acquisition has no separate open-gate watchdog.
  if(e.w>=WINDOW_LIMIT*Q/5 && !(e.qc&RECOVERED))b->flags|=CAPTURE_STALLED;
+#endif
  track_timing(b,e);
  if(e.qc&(UNRELIABLE|NO_WAVE))return;
  if(e.h<=0 || e.h>=256*Q)return;

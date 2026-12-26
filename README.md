@@ -117,6 +117,7 @@ HemoPulse/
 │   ├── benchmark_fast.py     M2  Isolated host timings and ARM object audit
 │   ├── fast_math.c           M2  Reciprocal arithmetic checks
 │   ├── fast_parity.py        M2  ADC replay equivalence
+│   ├── gate_limit.py         M2  Wide-pulse, clog and stall boundaries
 │   ├── common_steps.py       M2  Large common offsets and stall rejection
 │   ├── review_asymmetric.py  M2  Single-channel steps and width comparison
 │   ├── overlap_owner.c       M2  Delayed-reader buffer checks
@@ -311,7 +312,17 @@ Keep acquisition.c as the reference. Run `python tests/build_dsp.py` then `pytho
 
 For the opt-in integration build use -DDSP_EXPERIMENT -DAUTO_SYNC -DSHARED_GUARD -DOVERLAP -DWAVE_SLOTS=3 with adaptive_dsp.c, channel_sync.c, overlap.c, dsp.c, calibration.c, classifier.c, statistics.c, anomaly.c, uart.c and ring_buffer.c plus Member 1's RTOS task entry and port. Omit acquisition.c and RECONSTRUCT. The controlled slot test isolates ownership using DSP_EXPERIMENT and OVERLAP only. The host service_sync routine assumes serialized access after each 32-pair slice. Snapshot the baseline and protect delay handoff and DMA lifetime before asynchronous use.
 
-**Large shared offsets.** The 200-pulse fixture uses width 20, period 500, increments 1440/936 and uniform ±1 noise. Above 64 codes the detector requires 112 stable samples and matching channel offsets within 10 codes, capped at 128 smoothed codes. The +70 and +100 cases retain 200 RBCs between pulses and reject one contaminated event during a pulse. At +200 the run fails closed. An unrecovered full window or a prolonged blind interval raises CAPTURE_STALLED. A recovered truncated event remains locally unreliable. The 80-sample flat controls at 70, 100 and 1440 codes remain detectable. A sufficiently long equal-height plateau can mimic a step. This heuristic does not disambiguate arbitrary waveforms. The shared firmware header is the flag authority. Keep INPUT_ERROR separate from COUNT_ONLY and use the F trailer for count validity regardless of process status.
+**Large shared offsets.** The 200-pulse fixture uses width 20, period 500, increments 1440/936 and uniform ±1 noise. Above 64 codes the detector requires 112 stable samples and matching channel offsets within 10 codes, capped at 128 smoothed codes. The +70 and +100 cases retain 200 RBCs between pulses and reject one contaminated event during a pulse. At +200 the run fails closed. See the separate gate-duration rules below. A recovered truncated event remains locally unreliable. The 80-sample flat controls at 70, 100 and 1440 codes remain detectable. A sufficiently long equal-height plateau can mimic a step. This heuristic does not disambiguate arbitrary waveforms. The shared firmware header is the flag authority. Keep INPUT_ERROR separate from COUNT_ONLY and use the F trailer for count validity regardless of process status.
+
+### Wide pulses and capture stalls
+
+Compile **all** adaptive units including statistics.c with DSP_EXPERIMENT. Public headers, slot ownership and scheduling are unchanged. The legacy acquisition build retains its conservative width rule because it lacks a separate gate watchdog.
+
+At 5 MSPS the 96-sample buffer spans 19.2 µs. After it fills, the adaptive detector continues observing the gate for up to 64 more samples without writing past the buffer. A clean release before 160 measured samples rejects that event as unknown with confidence zero and UNRELIABLE. The reported 96-sample width is a lower bound. The event contributes neither size nor count nor coincidence correction. A learned baseline of 63 intervals can still raise CLOG if the interval more than doubles and that width lower bound exceeds 1.5 times the baseline mean. The wide event cannot train the baseline. This warns of possible clogging without determining the cause.
+
+A gate accumulating 160 samples (32 µs) latches CAPTURE_STALLED even after a later release. Flushing a still-open full window at EOF also suppresses counts. A confirmed baseline step follows its existing recovery path. The 160-sample cutoff is an engineering policy, not a physical limit on legitimate widths.
+
+Run `python tests/build_dsp.py`, `python tests/build_reconstruction.py`, then `python tests/gate_limit.py`. The five host modes replay 70 ordinary rectangles, a test event and three trailing controls except in the EOF case. A 93-sample rectangle gives a 96-sample gate and S with 8192 at normal spacing or 8208 after a long gap. A 157-sample rectangle gives a 160-sample gate and F with 40960. This is separate from concurrent FreeRTOS verification.
 
 ### Noisy recovery
 

@@ -10,6 +10,11 @@ void monitor(Sample x,int bz,int bs,unsigned *flags){
 // Only use trustworthy consecutive windows for rate and width comparisons.
 // A rejected event breaks the interval chain without changing the baseline.
 void track_timing(Stats *b,Event e){
+    // A released full window provides a lower bound on width. Use it
+    // only to warn against a learned baseline, never to train that baseline.
+    if(e.qc==UNRELIABLE && e.w==WINDOW_LIMIT*Q/5 && b->timed>63 &&
+       !b->interrupted && (e.t-b->last)*63ULL>2ULL*b->gap &&
+       e.w*63LL>b->width*3LL/2)b->flags|=CLOG;
     if(e.qc || e.kind==UNKNOWN || e.kind==AXIS){
         b->interrupted=1;
         return;

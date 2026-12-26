@@ -7,8 +7,15 @@ from tempfile import TemporaryDirectory
 from dsp_challenge import ROOT,decode,reference
 from generate import generate
 
-def replay(mode,*args):
-    return decode(subprocess.check_output([ROOT/'build'/(mode+'.exe'),*args],timeout=45))
+def replay(mode,*args,expect_fault=False):
+    proc=subprocess.run([ROOT/'build'/(mode+'.exe'),*args],stdout=subprocess.PIPE,timeout=45)
+    rows=decode(proc.stdout)
+    if expect_fault:
+        assert proc.returncode in (0,1) and rows[-1][0]=='F' and rows[-1][1]&2
+        assert not any(r[0] in ('S','P','H') for r in rows)
+    else:
+        proc.check_returncode()
+    return rows
 
 def run():
     summary,*rest=replay('classifier_contract')
@@ -25,7 +32,7 @@ def run():
             truth=generate(case,noise,2207+noise,16)
             ref=list(reference(path.read_bytes()))
             for mode in ('host','model','rtos','adaptive','overlap'):
-                rows=replay(mode,path)
+                rows=replay(mode,path,expect_fault=case=='fault')
                 payload=[r[:2]+r[3:] if r[0] in ('F','S') else r for r in rows]
                 if mode=='host':gold=payload
                 if mode in ('model','rtos'):assert gold==payload,(case,mode)

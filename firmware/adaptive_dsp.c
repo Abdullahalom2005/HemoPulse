@@ -107,9 +107,14 @@ static void quiet(Channel *c){
     if(c->noise>64*Q)c->noise=64*Q;
 }
 
-static unsigned peak_tick;
+static unsigned peak_tick,overrun;
 static void accumulate(Pulse *q){
-    if(q->n>=96)return;
+    if(q->n>=WINDOW_LIMIT){
+        // Count samples beyond storage independently of alignment delay.
+        // Once 160 samples have accumulated the blind interval is permanent.
+        if(overrun<64 && ++overrun==64)fault|=CAPTURE_STALLED|UNRELIABLE;
+        return;
+    }
 #ifdef DSP_FAST
     limit_peak(&zc);
     limit_peak(&sc);
@@ -119,6 +124,11 @@ static void accumulate(Pulse *q){
     overlap_sample(q->n,z,sc.peak_sample);
 #endif
     q->n++;
+    if(q->n==WINDOW_LIMIT){
+        // An EOF flush of this still-open window must fail closed.
+        overrun=0;
+        q->qc|=CAPTURE_STALLED|UNRELIABLE;
+    }
     if(z>0)q->sum+=z;
     if(sc.peak_sample>q->s)q->s=sc.peak_sample;
     if(z>q->h){q->h=z;peak_tick=tick;}
@@ -251,6 +261,9 @@ void capture(Sample x){
 #endif
     if(active){
         if(zc.smooth<=zc.threshold/2 && sc.smooth<=sc.threshold/2){
+            // A confirmed falling edge resolves the provisional stall only.
+            // Its truncated features remain unreliable. Sticky faults survive.
+            p.qc&=~CAPTURE_STALLED;
             finish_window();
             active=0;
         }else if(baseline_step()){
@@ -264,7 +277,7 @@ void capture(Sample x){
             }else if(p.h-level_z>=16*Q && p.s-level_s>=12*Q){
                 p.start=peak_tick>=lag+1?peak_tick-lag-1:0;
                 p.n=96;
-                p.qc|=RECOVERED|UNRELIABLE;
+                p.qc=RECOVERED|UNRELIABLE;
                 finish_window();
             }
 #if defined(OVERLAP) && !defined(RECONSTRUCT)
@@ -272,8 +285,6 @@ void capture(Sample x){
 #endif
             active=0;
         }else{
-            // A later plausible plateau must never erase a prolonged blind interval.
-            if(tick-p.start>=160)fault|=CAPTURE_STALLED|UNRELIABLE;
             accumulate(&p);
         }
     }else if(zc.smooth>=zc.threshold && sc.smooth>=sc.threshold){

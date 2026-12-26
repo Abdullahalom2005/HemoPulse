@@ -26,3 +26,10 @@ for name,source in [('baseline','acquisition'),('adaptive','adaptive_dsp'),('tra
 
 subprocess.run(common+['tests/overlap_owner.c','firmware/overlap.c','-o','build/overlap_owner.exe'],check=True)
 subprocess.run(['build/overlap_owner.exe'],check=True)
+
+contract = ['firmware/'+name+'.c' for name in 'dsp calibration classifier anomaly statistics uart'.split()]
+subprocess.run(common+['-DDSP_EXPERIMENT','-DOVERLAP','tests/classifier_contract.c',*contract,
+                       'firmware/adaptive_dsp.c','firmware/overlap.c','firmware/ring_buffer.c',
+                       '-o','build/classifier_contract.exe'],check=True)
+subprocess.run(['build/classifier_contract.exe'],check=True)
+subprocess.run(['build/classifier_contract.exe','delayed'],check=True)

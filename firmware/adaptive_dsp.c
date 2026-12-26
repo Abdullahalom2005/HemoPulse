@@ -183,7 +183,9 @@ static int baseline_step(void){
 
 static void finish_window(void){
 #if defined(OVERLAP) && !defined(RECONSTRUCT)
-    if(p.s && in-READ(out)<HP_CAPACITY)overlap_seal(p.start);
+    if(p.s && !p.qc && in-READ(out)<HP_CAPACITY){
+        if(!overlap_seal(p.start))p.qc|=NO_WAVE;
+    }
     else overlap_cancel();
 #endif
     publish();
@@ -226,10 +228,12 @@ void capture(Sample x){
             if(shifted!=3 && before_step.n>=4 && before_step.n<96 &&
                before_step.h-level_z>=16*Q && before_step.s-level_s>=12*Q){
                 p=before_step;
+                p.qc|=RECOVERED;
                 finish_window();
             }else if(p.h-level_z>=16*Q && p.s-level_s>=12*Q){
                 p.start=peak_tick>=lag+1?peak_tick-lag-1:0;
                 p.n=96;
+                p.qc|=RECOVERED|UNRELIABLE;
                 finish_window();
             }
 #if defined(OVERLAP) && !defined(RECONSTRUCT)

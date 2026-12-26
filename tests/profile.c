@@ -3,7 +3,7 @@
 int main(void){
  LARGE_INTEGER start,end,f;
  QueryPerformanceFrequency(&f);
- volatile Pulse p={10,20,1400*Q,900*Q,0,0,14000LL*Q};
+ volatile Pulse p={.start=10,.n=20,.h=1400*Q,.s=900*Q,.sum=14000LL*Q};
  volatile int check=0;
  long long worst=0,total=0;
  for(int i=0;i<1000;i++){

@@ -31,7 +31,7 @@ def features(p):
     if 4<=n<96 and h and s:
         if n>=22 and rise>h/4:k=4
         elif n>=32 and a>4.6*h:k=3
-        elif 22<=h<46:k=5 if s>h else 6 if s<.75*h else 0
+        elif 22<=h<46:k=5 if s>h*(70953/65536) else 6 if s<h*(46460/65536) else 0
         elif h>=46:k=1
         elif h>=1:k=2
     return k,h,s,a,n/5,rise

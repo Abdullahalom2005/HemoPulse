@@ -24,7 +24,8 @@ def replay(data,path):
     if trailer[0]=='S':
         for k,classes in enumerate(((1,),(2,5))):
             assert sum(e[2] in classes for e in events)==trailer[6+k]
-            assert sum(r[3] for r in frames if r[:2]==['H',k])==trailer[6+k]
+            sized=sum(e[2] in classes and e[3]!=50 for e in events)
+            assert sum(r[3] for r in frames if r[:2]==['H',k])==sized
     return events,diagnostics,trailer
 
 

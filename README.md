@@ -20,12 +20,40 @@ Select compound to see clog and dilution together, or fault to check count suppr
 - python tests/bench.py mixed 2 44 16 runs a single scenario with noise, seed and gain. The full suite writes results/results.csv.
 - python tests/stress_test.py runs 27 cases and writes results/stress.csv.
 - python tests/equivalence_test.py compares the latest binary across C, C++ and FreeRTOS, excluding queue high-water differences.
-- python simulation/train_classifier.py fits two experimental overlap thresholds on seed 805 and evaluates seed 901. Review results/thresholds.json before changing the firmware. The training script leaves shipping thresholds unchanged.
+- Run `python simulation/train_classifier.py` to reproduce the threshold report and verify the checked-in header. Use `--write-header` only for an intentional refit. Rebuild after changes.
 - build.py runs tests/stall.c and tests/profile.c. The Windows host has simulated sampling time. Cortex-M deadlines and memory require separate hardware validation.
+
+## DSP and classifier contract on this branch
+
+The original acquisition path remains the default. The classifier, statistics and anomaly code are shared across the default build and the experimental host replays. The C++ model uses the same classifier and statistics, so model agreement tests the interface and capture implementation. The Python reference provides a separate label check.
+
+**Feature units and decisions.** At 5 MSPS width is the number of captured samples divided by five in µs. For reconstructed components the fitted support replaces the gate. Height, scatter, area, width and rebound are Q16.16. Height is in simulated fL, scatter uses the same gain, area is fL·µs and rebound is in fL. Gate lengths below 4 or at least 96 samples, absent channels and clipped features give unknown with zero confidence. For valid events apply the first matching rule.
+
+| Condition | Decision | Statistics |
+|---|---|---|
+| At least 22 samples and rebound above 25% of peak | Off-axis | No size or count |
+| At least 32 samples and area above 4.6 µs × height | Coincidence | Correction pool only |
+| Height at least 46 fL | RBC | RBC count and size |
+| 22 to below 46 fL | Scatter/height below 46460/65536 gives fragment, above 70953/65536 gives giant platelet, otherwise unknown | Only giant contributes to platelet statistics |
+| 1 to below 22 fL | Platelet | Platelet count and size |
+| Smaller | Unknown | No size or count |
+
+**Measurement validity.** Total detections include rejected events. The reconstruction host applies SQI ≥60 and caps the heuristic confidence at SQI. Off-axis labels survive rejection for diagnostics. Confidence is not a probability. Event and Pulse remain 32 bytes each on the tested build. Rebuild all modules together because their field layouts changed. The E frame stays unchanged. The following bits are run-level flags in S or F, not extra E fields.
+
+| Bit | Meaning | Action |
+|---:|---|---|
+| 1024 | Baseline recovery affected a pulse | Exclude its size and timing |
+| 2048 | Count only | Confidence 50 identifies a retained RBC. Exclude its measurements from the histogram, MCV and RDW |
+| 4096 | Waveform unavailable | Unknown event, suppress final counts with F even if queue losses are zero |
+| 8192 | Unreliable measurement | Zero confidence and no counts or size |
+
+A recovered pulse can count only as an uncomplicated RBC under 32 samples with rebound at most one quarter of peak. The height must still exceed or equal 46 fL after subtracting 64 ADC codes. Scatter must remain present and the conservative scatter/height bounds must stay within 0.25–2. Otherwise the label is unknown. Raw features remain diagnostic. Histogram sums equal **sized** counts. Zero sized cells give zero index fields, which the UI should treat as unavailable. The clog warning combines over twice the reference interval and over 1.5 times its width using 63 valid baseline intervals. Rate and width alone cannot distinguish a bubble from a clog.
+
+**Verification.** Run `python build.py`, `python tests/build_dsp.py`, then `python tests/check_classifier.py`. The [cross-build report](results/classifier_checks.csv) covers 50 valid runs plus five separate channel-fault checks. Host C, Windows FreeRTOS and C++ agree apart from queue depth. Adaptive and overlap builds are separate synchronous replays. The [training report](results/thresholds.json) covers 1,236 training and 1,545 held-out overlap-zone pulses. Both rules scored 100% on this synthetic subset. The threshold quantization loss was zero percentage points. This does not establish accuracy on new generators. The delayed-reader test reproduces 46 unavailable windows out of 49 with no queue loss. It verifies suppression. Scheduling remains open. The [updated million-event replay](results/classifier_million.csv) took 30.513 seconds on the Windows host with 47 misses and four wrong labels.
 
 ## Project structure and ownership
 
-M1 owns scheduling and acquisition. M2 owns signal processing and calibration. M3 owns classification and quality checks. M4 owns independent verification and the team generator. M5 owns telemetry, the dashboard and integration.
+M1 owns scheduling and acquisition. M2 owns signal processing and calibration. M2 is covering M3 classification, anomaly detection and statistics on this branch. M4 owns independent verification and the team generator. M5 owns telemetry, the dashboard and integration.
 
 ```text
 HemoPulse/
@@ -47,6 +75,7 @@ HemoPulse/
 │   ├── dsp.h                 M2  Shared data types and API
 │   ├── fixed_point.h         M2  Q16.16 limits
 │   ├── calibration.c         M2  Gain and unit conversion
+│   ├── classifier_thresholds.h M3 Quantized scatter boundaries
 │   ├── classifier.c          M3  Event labels and confidence
 │   ├── anomaly.c             M3  Channel quality checks
 │   ├── statistics.c          M3  Counts, histograms and indices
@@ -73,6 +102,8 @@ HemoPulse/
 │   ├── profile_reconstruction.c M2 Time the post-capture processing path
 │   ├── reconstruct_host.c    M2  SQI rejection and diagnostics
 │   ├── compare_reconstruction.py M2 Byte comparison against a saved host executable
+│   ├── classifier_contract.c M3  Boundary, recovery and delayed-reader tests
+│   ├── check_classifier.py   M3  Cross-build classifications and indices
 │   ├── verify_reconstruction.py M2 Synthetic controls and float checks
 │   ├── dsp_replay.c          M2  Optional calibration input
 │   ├── sync_challenge.py     M2  Pulse shapes, lag and shared noise
@@ -127,7 +158,7 @@ The default build and dashboard still use acquisition.c. The commands below buil
 
 To regenerate the illustration, install Pillow and run `python tests/plot_dsp.py` on Windows with Arial available. Only the plot needs Pillow. The challenge writes build/dsp_challenge.csv. The [saved comparison](results/dsp_challenge.csv) includes all 75 runs across five scenarios, five methods and three seeds.
 
-**Algorithm.** The experimental path checks raw samples for faults, filters single-sample impulses with a three-point median and smooths the trigger with a four-sample average. During quiet intervals it tracks each baseline and mean absolute deviation separately. Trigger thresholds are the larger of 8 codes and 1.5 times the deviation plus 2 codes. Both channels must cross for two consecutive samples. Both must fall to half threshold to release. Shape uses the smoothed envelope while a bounded centre sample preserves peak height. The original classifier consumes Q16.16 features.
+**Algorithm.** The experimental path checks raw samples for faults, filters single-sample impulses with a three-point median and smooths the trigger with a four-sample average. During quiet intervals it tracks each baseline and mean absolute deviation separately. Trigger thresholds are the larger of 8 codes and 1.5 times the deviation plus 2 codes. Both channels must cross for two consecutive samples. Both must fall to half threshold to release. Shape uses the smoothed envelope while a bounded centre sample preserves peak height. The shared classifier consumes Q16.16 features.
 
 **Calibration.** Run `build/adaptive.exe build/input.bin` for nominal gain or append a reference text file containing the known volume in whole fL followed by five baseline-subtracted peak readings in ADC codes. For example, `80 959 961 960 956 964` gives 12 codes/fL. The experiment estimates a common gain from the median and accepts 8 to 24 codes/fL. Histogram inputs saturate just below 256 fL. The automated test simulates a separate reference standard using the generator gain. Calibration requires reference measurements and cannot infer the true gain from an arbitrary unknown stream.
 
@@ -202,7 +233,7 @@ The [validation sweep](results/overlap_validation.csv) uses five seeds separate 
 
 The other pair and triple tests use separations of 62–86% of pulse width. The synthetic channels share the same timing here. Severe mixed streams had four additional triggers outside the scoring windows. Blanks had one trigger inside a window and four outside. Neither count increased with separation. On 40 non-overlap synchronization validation streams the guard and overlap executables produced identical frames.
 
-**Remaining work.** Validate unresolved-event flags and confidence with Member 3. See the independent comparison and million-event host results below. The extra host BSS is 768 bytes and text grew by 2,572 bytes. Measure stack and worst-case capture cost before FreeRTOS integration with Member 1. Benchmark the final Cortex-M build if available.
+**Remaining work.** Validate confidence on independent shapes. See the independent comparison and million-event host results below. The extra host BSS is 768 bytes and text grew by 2,572 bytes. Measure stack and worst-case capture cost before FreeRTOS integration with Member 1. Benchmark the final Cortex-M build if available.
 
 ## Advanced reconstruction and signal quality (Member 2)
 
@@ -264,15 +295,15 @@ In auto, guard and overlap, the single-threaded replay calls the sync worker aft
 
 ### Single-channel recovery and integration decisions
 
-Keep acquisition.c as the reference. Run `python tests/build_dsp.py` then `python tests/review_asymmetric.py`. On Windows, 72 cases covered four experimental builds, either channel, offsets +12/+20/+40 and three positions within a rectangular pulse. All accepted 201/201 RBCs with no flags or losses. The detector saves the pulse before the 40-sample plateau confirmation, then updates only the shifted baseline. The peak and area of the affected event may still include part of the offset. Other shapes, negative steps and unequal simultaneous steps need further tests.
+Keep acquisition.c as the reference. Run `python tests/build_dsp.py` then `python tests/review_asymmetric.py`. On Windows, 72 cases covered four experimental builds, either channel, offsets +12/+20/+40 and three positions within a rectangular pulse. All accepted 201/201 RBCs with 200 sized, flags 3072 and zero queue losses. The detector saves the pulse before the 40-sample plateau confirmation, then updates only the shifted baseline. The peak and area of the affected event may still include part of the offset. Other shapes, negative steps and unequal simultaneous steps need further tests.
 
-**Width decision for Members 1 and 3.** A 20-sample rectangle at 5 MSPS lasts 4.0 µs. The reference gate spans 21 samples (4.2 µs), the adaptive gate 23 (4.6 µs). Both report gate duration. The four-sample smoothing path extends the trailing edge. Keep waveform length for indexing and agree on classifier width before integration. Review the 22- and 32-sample decision boundaries with labeled cases before changing thresholds or applying a correction.
+**Width decision for Members 1 and 3.** A 20-sample rectangle at 5 MSPS lasts 4.0 µs. The reference gate spans 21 samples (4.2 µs), the adaptive gate 23 (4.6 µs). Both report gate duration. The four-sample smoothing path extends the trailing edge. Use the measured gate for indexing and classification. The classifier contract checks 21/22 and 31/32 samples. No fixed two-sample correction applies.
 
-**Overlap ownership.** The experimental valley splitter has one 768-byte slot. The producer claims it on the first sample, cancels unconfirmed candidates and publishes the start timestamp before queueing. The single consumer must call overlap_split once for every queued dual-channel candidate, even if classification would reject it. It verifies the timestamp and releases the slot after reading. A busy slot preserves the earlier waveform and yields an unsplit later pulse. Track overlap_skipped separately from queue losses. The build runs a deterministic delayed-reader test. FreeRTOS still needs concurrent stress tests, target atomic support, queue sizing, stack measurements and a policy for skipped splits. The host-only reconstruction harness uses synchronous ownership separately.
+**Overlap ownership.** The experimental valley splitter has one 768-byte slot. The producer claims it on the first sample, cancels unconfirmed candidates and publishes the start timestamp before queueing. The single consumer must call overlap_split once for every queued dual-channel candidate, even if classification would reject it. It verifies the timestamp and releases the slot after reading. A busy slot preserves the earlier waveform and marks the later pulse unavailable. The final F frame suppresses counts. Track overlap_skipped separately from queue losses. The build runs a deterministic delayed-reader test. FreeRTOS still needs concurrent stress tests, target atomic support, queue sizing, stack measurements and a policy for skipped splits. The host-only reconstruction harness uses synchronous ownership separately.
 
-### Noisy recovery and pending team decisions
+### Noisy recovery
 
-After building the host replays, run `python tests/recovery_noise.py`. The sweep adds +40 codes midway through the second of five rectangular RBCs. The gap starts at that pulse’s falling edge. Each row covers two channels, four builds and eight seeds with uniform independent noise. Success requires five correctly timed RBCs, no extra events, zero flags and zero losses. This checks detection and counting only. It does not certify the recovered measurements.
+After building the host replays, run `python tests/recovery_noise.py`. The sweep adds +40 codes midway through the second of five rectangular RBCs. The gap starts at that pulse’s falling edge. Each row covers two channels, four builds and eight seeds with uniform independent noise. Success requires five correctly timed RBCs, no extra events, one count-only recovery (flags 3072), four histogram entries and zero losses. This checks detection and counting only. It does not certify the recovered measurements.
 
 | Noise (codes) | Gap (samples) | 55cc3fd | Revised |
 |---|---:|---:|---:|
@@ -285,7 +316,6 @@ After building the host replays, run `python tests/recovery_noise.py`. The sweep
 
 The detector now selects the shifted channel from 40-sample means. Each smoothed channel must remain within an 18-code span for that interval. This avoids repeated restarts from isolated threshold crossings. Results are from a separate Windows fixture. Repeat the original Linux sweep, including smaller gaps, before integration.
 
-**Proposed policy for Members 1, 3 and 5, pending agreement.** Preserve raw detection counts separately from accepted class counts. Mark each recovery and each skipped waveform independently of ADC faults and queue losses. For a pulse crossing a step, retain the timestamp and detection, exclude contaminated features from histograms and derived statistics, and accept a class only if independent evidence supports it. Otherwise report unknown. Report skipped waveforms per eligible window alongside queue losses. Treat affected overlap counts as provisional until validated. Current firmware can still count a recovered pulse using biased features. No new UART bits or classifier thresholds have been assigned.
 
 ### Million-event host replay and profiling
 
@@ -350,7 +380,7 @@ For reproduction use a Windows checkout with MinGW, Python and local Git history
 ### Before merging
 
 1. Member 4 should replay independent shapes, variable channel ratios and noisy blanks. Investigate missed and extra events, including those outside scoring windows.
-2. Member 3 should review SQI penalties, confidence, overlap correction and how rejected windows affect quality flags. Member 5 should review the diagnostics format.
+2. Member 5 should confirm the new run flag names and the count-only display. Review confidence calibration on unseen inputs.
 3. Member 1 should measure worst-case cycles and stack usage. Repeat the million-event suite with FreeRTOS queues and telemetry enabled before treating this search as firmware-ready. Keep the host experiment opt-in until then.
 
 ## Data format

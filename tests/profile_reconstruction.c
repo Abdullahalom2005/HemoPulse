@@ -32,7 +32,7 @@ int main(void){
                     int n=reconstruct(input,parts,&method);
                     for(int j=0;j<n;j++){
                         Quality q=quality(parts[j],3*Q,0,0,method);
-                        if(q.score>=60)record_event(decide(parts[j]));
+                        record_event(qualify(decide(parts[j]),q.score));
                     }
                 }
                 QueryPerformanceCounter(&end);

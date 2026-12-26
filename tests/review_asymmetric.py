@@ -33,7 +33,10 @@ def check():
                     assert all(e[7]==samples*65536//5 for e in events),mode
                 if not ch or (delta,phase)==(20,70):
                     print(ch,delta,mode,summary[:7],round(events[0][7]/65536,2))
-                if not (summary[0]=='S' and summary[1]==summary[3]==0 and summary[6]==201
+                sized=sum(r[3] for r in rows if r[:2]==['H',0])
+                if not (summary[0]=='S' and summary[1]==(3072 if ch else 0) and summary[3]==0
+                        and summary[6]==201 and sized==(200 if ch else 201)
+                        and (not ch or events[100][3]==50)
                         and len(events)==201 and all(e[2]==1 and abs(e[1]-320*i-60)<=4
                                                      for i,e in enumerate(events))):
                     failures.append((ch,delta,phase,mode))

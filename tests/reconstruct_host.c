@@ -10,18 +10,14 @@ void publish(void){ready=1;}
 static void finish(int incomplete){
     Pulse parts[3];
     int method=SINGLE,n=1;
-    if(!incomplete && p.s)n=reconstruct(p,parts,&method);
+    if(!incomplete && p.s && !p.qc)n=reconstruct(p,parts,&method);
     else parts[0]=p;
     for(int i=0;i<n;i++){
         Pulse part=parts[i];
         Quality q=quality(part,window_noise(),fault,incomplete,method);
         Event e=decide(part);
         int original=e.kind;
-        if(q.score<60){
-            // Keep explicit off-axis labels, which never enter the counts.
-            if(e.kind!=AXIS)e.kind=UNKNOWN;
-            e.confidence=0;
-        }
+        e=qualify(e,q.score);
         fprintf(stderr,"%u,%u,%d,%d,%d,%d,%d,%d\n",p.start,e.t,method,q.score,
                 q.reasons,q.score>=60,original,window_noise());
         record_event(e);

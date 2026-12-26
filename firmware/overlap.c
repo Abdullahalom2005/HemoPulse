@@ -14,14 +14,15 @@ static int writing;
 static int transition(unsigned from,unsigned to){
     return __atomic_compare_exchange_n(&owner,&from,to,0,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED);
 }
-void overlap_seal(unsigned start){
+int overlap_seal(unsigned start){
     if(!writing){
         __atomic_fetch_add(&skipped,1,__ATOMIC_RELAXED);
-        return;
+        return 0;
     }
     stamp=start;
     writing=0;
     __atomic_store_n(&owner,READY,__ATOMIC_RELEASE);
+    return 1;
 }
 void overlap_cancel(void){
     if(writing)__atomic_store_n(&owner,FREE,__ATOMIC_RELEASE);

@@ -2,14 +2,17 @@
 Stats stats;
 void record_event(Event e){
  Stats *b=&stats;
- unsigned dt=e.t-b->last;
- if(b->total && b->total<=64){b->gap+=dt;b->width+=e.w;}
- if(b->total>64 && dt*63ULL>2ULL*b->gap && e.w*63LL>b->width*3LL/2)b->flags|=CLOG;
- b->last=e.t;b->total++;
+ b->total++;
+ b->flags|=e.qc;
+ track_timing(b,e);
+ if(e.qc&(UNRELIABLE|NO_WAVE))return;
+ if(e.h<=0 || e.h>=256*Q)return;
  if(e.kind==PAIR){b->pairs[e.h<46*Q]++;return;}
  if(e.kind!=RBC && e.kind!=PLT && e.kind!=GIANT)return;
  int k=e.kind!=RBC;
- b->hist[k][e.h/Q]++;b->count[k]++;b->sum[k]+=e.h;
+ b->count[k]++;
+ if(e.qc&(COUNT_ONLY|RECOVERED))return;
+ b->hist[k][e.h/Q]++;b->sized[k]++;b->sum[k]+=e.h;
  if(!k)b->sq+=(int64_t)e.h*e.h/Q;
 }
 static unsigned root64(uint64_t x){
@@ -31,10 +34,12 @@ void summary(int flags,unsigned depth,unsigned lost){
  Stats *b=&stats;
  flags|=b->flags;
  if(lost)flags|=LOSS;
- if(flags&(ZFAIL|SFAIL|LOSS)){frame("F,%u,%u,%u",flags,depth,lost);return;}
- int m=b->count[0]?b->sum[0]/b->count[0]:0;
- int v=b->count[1]?b->sum[1]/b->count[1]:0;
- int64_t variance=m?b->sq/b->count[0]*Q-(int64_t)m*m:0;
+ // Missing waveform evidence is distinct from queue loss, but reporting
+ // only the surviving cells would silently understate the run count.
+ if(flags&(ZFAIL|SFAIL|LOSS|NO_WAVE)){frame("F,%u,%u,%u",flags,depth,lost);return;}
+ int m=b->sized[0]?b->sum[0]/b->sized[0]:0;
+ int v=b->sized[1]?b->sum[1]/b->sized[1]:0;
+ int64_t variance=m?b->sq/b->sized[0]*Q-(int64_t)m*m:0;
  int rd=variance>0?100LL*Q*root64(variance)/m:0;
  if(m && m<80*Q)flags|=MICRO;
  if(m>100*Q)flags|=MACRO;

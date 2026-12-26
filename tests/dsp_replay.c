@@ -9,7 +9,7 @@ static void consume(void){
         Pulse source=ring[out++%HP_CAPACITY],parts[3];
         int n=0;
 #ifdef OVERLAP
-        if(source.s)n=overlap_split(&source,parts);
+        if(source.s && !source.qc)n=overlap_split(&source,parts);
 #endif
         if(!n)parts[n++]=source;
         for(int i=0;i<n;i++){

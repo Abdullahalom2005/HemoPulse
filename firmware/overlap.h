@@ -3,7 +3,7 @@
 // Single producer, single consumer. The asynchronous candidate uses one
 // slot. Reconstruction remains synchronous and reads the arrays directly.
 #ifndef RECONSTRUCT
-void overlap_seal(unsigned start);
+int overlap_seal(unsigned start);
 void overlap_cancel(void);
 unsigned overlap_skipped(void);
 #endif

@@ -257,7 +257,7 @@ def oracle(data):
             if n<4 or n>=96 or not h or not s:k=0
             elif n>=22 and rise>h/4:k=4
             elif n>=32 and area>23*h:k=3
-            elif 352<=h<736:k=5 if s>h else 6 if s<.75*h else 0
+            elif 352<=h<736:k=5 if s>h*(70953/65536) else 6 if s<h*(46460/65536) else 0
             else:k=1 if h>=736 else 2 if h>=16 else 0
             if score<60 and k!=4:k=0
             yield (start+offset,k,method,max(score,0),h/16,s/16,area/80,n/5,rise/16)

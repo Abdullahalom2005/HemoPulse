@@ -55,7 +55,7 @@ static void windows_profile(int weak){
         int k=reconstruct(input,parts,&method);
         for(int i=0;i<k;i++){
             Quality q=quality(parts[i],3*Q,0,0,method);
-            if(q.score>=60)record_event(decide(parts[i]));
+            record_event(qualify(decide(parts[i]),q.score));
         }
         elapsed[count++]=now()-t;
     }

@@ -32,7 +32,9 @@ def check():
                             rows=decode(subprocess.check_output([ROOT/'build'/(mode+'.exe'),path]))
                             events=[r for r in rows if r[0]=='E']
                             trailer=next(r for r in rows if r[0] in ('S','F'))
-                            if (trailer[0]=='S' and trailer[1]==trailer[3]==0 and trailer[6]==5
+                            sized=sum(r[3] for r in rows if r[:2]==['H',0])
+                            if (trailer[0]=='S' and trailer[1]==3072 and trailer[3]==0 and trailer[6]==5
+                                and sized==4 and events[1][3]==50
                                 and len(events)==5 and all(e[2]==1 and abs(e[1]-t)<=4
                                     for e,t in zip(events,starts))):
                                 passed+=1

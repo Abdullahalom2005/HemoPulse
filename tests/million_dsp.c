@@ -35,7 +35,7 @@ static void group(int period,int pair){
         for(int j=0;j<n;j++){
             Event e=decide(parts[j]);
             Quality q=quality(parts[j],window_noise(),fault,0,method);
-            if(q.score<60 && e.kind!=AXIS)e.kind=UNKNOWN;
+            e=qualify(e,q.score);
             if(e.kind!=(!seen && red?RBC:PLT))wrong++;
             record_event(e);
             seen++;

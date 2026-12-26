@@ -114,6 +114,9 @@ HemoPulse/
 │   ├── plot_overlap.py       M2  Overlap replay examples
 │   ├── dsp_challenge.py      M2  DSP development signals and scoring
 │   ├── recovery_noise.py     M2  Noisy channel step and recovery delay sweep
+│   ├── benchmark_fast.py     M2  Isolated host timings and ARM object audit
+│   ├── fast_math.c           M2  Reciprocal arithmetic checks
+│   ├── fast_parity.py        M2  ADC replay equivalence
 │   ├── common_steps.py       M2  Large common offsets and stall rejection
 │   ├── review_asymmetric.py  M2  Single-channel steps and width comparison
 │   ├── overlap_owner.c       M2  Delayed-reader buffer checks
@@ -385,6 +388,31 @@ For reproduction use a Windows checkout with MinGW, Python and local Git history
     python tests/compare_reconstruction.py build/phase1.exe
     python tests/verify_reconstruction.py
     .\build\million_dsp.exe
+
+### Opt-in adaptive capture optimization
+
+Member 1 can continue testing commit 6adc5fd. The default build, public structures, three-slot waveform protocol, classifier thresholds and scheduling are unchanged. To test the candidate add `-DDSP_FAST` alongside `-DDSP_EXPERIMENT` for both adaptive_dsp.c and calibration.c. Leave it off to select the reference. No new firmware translation unit is needed.
+
+The candidate inlines the median and smoothing filter. It defers impulse peak limiting to accumulated samples, including the Ch1-only path. Fixed zero-delay builds skip delay-line writes. Auto-sync retains history for later lag changes. Baseline and noise tracking still run at sample cadence. Calibration prepares truncated reciprocals at setup. Volume uses the high product and a remainder check. Area uses a scaled product and a bounded correction for nonnegative ADC sums. No classifier work runs inside capture.
+
+Run from the repository root with MinGW, Python, arm-none-eabi-gcc and arm-none-eabi-objdump available. The harness uses separate opt_ binaries. If needed it first runs the existing reconstruction build to generate templates.h.
+
+    python tests/benchmark_fast.py
+    python tests/fast_parity.py
+
+**Verification.** The arithmetic test exercised 435,965 valid calibration input combinations and 7,847,371 pairs of volume and area comparisons including saturation, threshold neighbors and random values. The [wire comparison](results/fast_parity.csv) covered 105 streams for each adaptive configuration. All 20,613 event records and the complete UART streams, diagnostics and exit codes matched their respective controls. These tests compare implementations, not ground-truth accuracy.
+
+**Host timings.** [Windows results](results/fast_host.csv) use the median of seven run means across 8,192 blocks of 32 sample pairs per run. The same synthetic waveform sequence is used for each variant. Capture excludes sync, valley splitting, classification and UART. These observations include Windows timer and scheduling noise.
+
+| Build | Capture per 32 pairs (ns) | Decide and record per event (ns) |
+|---|---:|---:|
+| Lightweight acquisition.c | 533 | 145 |
+| Adaptive reference | 1,425 | 184 |
+| Adaptive candidate | 1,181 | 169 |
+| Auto-sync, guard and overlap reference | 1,754 | 178 |
+| Auto-sync, guard and overlap candidate | 1,046 | 128 |
+
+The lightweight detector has different behavior. Do not substitute it on speed alone. Peaks exceeded the 6.4 µs budget for 32 pairs, including large timer-only outliers. Validate on the target before promotion. The [Cortex-M4/M7 object audit](results/fast_arm.csv) uses -O2, Thumb and soft-float ABI. It found no division helper relocations in candidate volume, area_q16, features or decide. Two unsigned division helper calls remain in calibration setup. Function instruction counts include all paths and are not cycle counts. Inlining increases the size of capture itself. The 16-cycle budget at 80 MHz remains unverified.
 
 ### Before merging
 

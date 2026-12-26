@@ -59,7 +59,20 @@ static int median(int a, int b, int c){
     return b<c ? b : (a>c ? a : c);
 }
 
-static void filter(Channel *c, int raw, unsigned bit){
+#ifdef DSP_FAST
+// The median is already in the delay line. Peak limiting is only
+// needed by pulse accumulation, never by the quiet baseline update.
+static inline void limit_peak(Channel *c){
+    int residual=c->history[tick&3];
+    int centre=c->older*Q-c->base;
+    int margin=4*c->noise+4*Q+(residual>0?residual/4:0);
+    c->peak_sample=centre>residual+margin?residual:centre;
+}
+static inline __attribute__((always_inline))
+#else
+static
+#endif
+void filter(Channel *c, int raw, unsigned bit){
     if(raw!=c->prev)c->unchanged=0;
     else if(c->unchanged<5000)c->unchanged++;
     if(c->unchanged>=5000)fault|=bit;
@@ -67,10 +80,12 @@ static void filter(Channel *c, int raw, unsigned bit){
     // A local maximum with two much smaller neighbours is a possible impulse.
     // Use the median for triggering and a bounded centre sample for height.
     int m=median(c->older,c->prev,raw);
-    int centre=c->prev*Q-c->base;
     int residual=m*Q-c->base;
+#ifndef DSP_FAST
+    int centre=c->prev*Q-c->base;
     int margin=4*c->noise+4*Q+(residual>0 ? residual/4 : 0);
     c->peak_sample=centre>residual+margin ? residual : centre;
+#endif
     c->older=c->prev;
     c->prev=raw;
     unsigned i=tick&3;
@@ -95,6 +110,10 @@ static void quiet(Channel *c){
 static unsigned peak_tick;
 static void accumulate(Pulse *q){
     if(q->n>=96)return;
+#ifdef DSP_FAST
+    limit_peak(&zc);
+    limit_peak(&sc);
+#endif
     int z=zc.peak_sample;
 #ifdef OVERLAP
     overlap_sample(q->n,z,sc.peak_sample);
@@ -123,6 +142,9 @@ static void impedance_only(void){
     if(zc.smooth>=zc.threshold && !wait_s){
         if(!orphan.n)orphan=(Pulse){.start=tick>=lag+2?tick-lag-2:0};
         if(orphan.n<96){
+#ifdef DSP_FAST
+            limit_peak(&zc);
+#endif
             orphan.n++;
             if(zc.peak_sample>orphan.h)orphan.h=zc.peak_sample;
             if(zc.peak_sample>0)orphan.sum+=zc.peak_sample;
@@ -212,7 +234,11 @@ void capture(Sample x){
             lag=target_lag;
     }
 #endif
-    history[tick&15]=x.z;
+#if defined(DSP_FAST) && !defined(AUTO_SYNC)
+    // Without the tracker the delay is fixed before the first pair.
+    if(lag)
+#endif
+        history[tick&15]=x.z;
     if(lag){
         x.z=tick<lag ? 512 : history[(tick-lag)&15];
     }

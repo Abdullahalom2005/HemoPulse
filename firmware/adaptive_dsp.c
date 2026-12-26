@@ -59,7 +59,20 @@ static int median(int a, int b, int c){
     return b<c ? b : (a>c ? a : c);
 }
 
-static void filter(Channel *c, int raw, unsigned bit){
+#ifdef DSP_FAST
+// The median is already in the delay line. Peak limiting is only
+// needed by pulse accumulation, never by the quiet baseline update.
+static inline void limit_peak(Channel *c){
+    int residual=c->history[tick&3];
+    int centre=c->older*Q-c->base;
+    int margin=4*c->noise+4*Q+(residual>0?residual/4:0);
+    c->peak_sample=centre>residual+margin?residual:centre;
+}
+static inline __attribute__((always_inline))
+#else
+static
+#endif
+void filter(Channel *c, int raw, unsigned bit){
     if(raw!=c->prev)c->unchanged=0;
     else if(c->unchanged<5000)c->unchanged++;
     if(c->unchanged>=5000)fault|=bit;
@@ -67,10 +80,12 @@ static void filter(Channel *c, int raw, unsigned bit){
     // A local maximum with two much smaller neighbours is a possible impulse.
     // Use the median for triggering and a bounded centre sample for height.
     int m=median(c->older,c->prev,raw);
-    int centre=c->prev*Q-c->base;
     int residual=m*Q-c->base;
+#ifndef DSP_FAST
+    int centre=c->prev*Q-c->base;
     int margin=4*c->noise+4*Q+(residual>0 ? residual/4 : 0);
     c->peak_sample=centre>residual+margin ? residual : centre;
+#endif
     c->older=c->prev;
     c->prev=raw;
     unsigned i=tick&3;
@@ -92,14 +107,28 @@ static void quiet(Channel *c){
     if(c->noise>64*Q)c->noise=64*Q;
 }
 
-static unsigned peak_tick;
+static unsigned peak_tick,overrun;
 static void accumulate(Pulse *q){
-    if(q->n>=96)return;
+    if(q->n>=WINDOW_LIMIT){
+        // Count samples beyond storage independently of alignment delay.
+        // Once 160 samples have accumulated the blind interval is permanent.
+        if(overrun<64 && ++overrun==64)fault|=CAPTURE_STALLED|UNRELIABLE;
+        return;
+    }
+#ifdef DSP_FAST
+    limit_peak(&zc);
+    limit_peak(&sc);
+#endif
     int z=zc.peak_sample;
 #ifdef OVERLAP
     overlap_sample(q->n,z,sc.peak_sample);
 #endif
     q->n++;
+    if(q->n==WINDOW_LIMIT){
+        // An EOF flush of this still-open window must fail closed.
+        overrun=0;
+        q->qc|=CAPTURE_STALLED|UNRELIABLE;
+    }
     if(z>0)q->sum+=z;
     if(sc.peak_sample>q->s)q->s=sc.peak_sample;
     if(z>q->h){q->h=z;peak_tick=tick;}
@@ -123,6 +152,9 @@ static void impedance_only(void){
     if(zc.smooth>=zc.threshold && !wait_s){
         if(!orphan.n)orphan=(Pulse){.start=tick>=lag+2?tick-lag-2:0};
         if(orphan.n<96){
+#ifdef DSP_FAST
+            limit_peak(&zc);
+#endif
             orphan.n++;
             if(zc.peak_sample>orphan.h)orphan.h=zc.peak_sample;
             if(zc.peak_sample>0)orphan.sum+=zc.peak_sample;
@@ -212,7 +244,11 @@ void capture(Sample x){
             lag=target_lag;
     }
 #endif
-    history[tick&15]=x.z;
+#if defined(DSP_FAST) && !defined(AUTO_SYNC)
+    // Without the tracker the delay is fixed before the first pair.
+    if(lag)
+#endif
+        history[tick&15]=x.z;
     if(lag){
         x.z=tick<lag ? 512 : history[(tick-lag)&15];
     }
@@ -225,6 +261,9 @@ void capture(Sample x){
 #endif
     if(active){
         if(zc.smooth<=zc.threshold/2 && sc.smooth<=sc.threshold/2){
+            // A confirmed falling edge resolves the provisional stall only.
+            // Its truncated features remain unreliable. Sticky faults survive.
+            p.qc&=~CAPTURE_STALLED;
             finish_window();
             active=0;
         }else if(baseline_step()){
@@ -238,7 +277,7 @@ void capture(Sample x){
             }else if(p.h-level_z>=16*Q && p.s-level_s>=12*Q){
                 p.start=peak_tick>=lag+1?peak_tick-lag-1:0;
                 p.n=96;
-                p.qc|=RECOVERED|UNRELIABLE;
+                p.qc=RECOVERED|UNRELIABLE;
                 finish_window();
             }
 #if defined(OVERLAP) && !defined(RECONSTRUCT)
@@ -246,8 +285,6 @@ void capture(Sample x){
 #endif
             active=0;
         }else{
-            // A later plausible plateau must never erase a prolonged blind interval.
-            if(tick-p.start>=160)fault|=CAPTURE_STALLED|UNRELIABLE;
             accumulate(&p);
         }
     }else if(zc.smooth>=zc.threshold && sc.smooth>=sc.threshold){

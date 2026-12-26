@@ -27,7 +27,9 @@ def normalized(p):
 def experiment(tmp):
     fw = d.ROOT/"firmware"
     exe, ref, path = [tmp/n for n in ("virtual.exe","ref.exe","pairs.bin")]
-    modules = sorted(fw.glob("*.c"))
+    # Match build.py and link exactly one detector.
+    modules = [fw / (name + ".c") for name in
+               "main dsp calibration classifier statistics anomaly uart acquisition ring_buffer".split()]
     for flags, target in ((["-DHP_DMA_VIRTUAL"],exe),([],ref)):
         sp.run(["gcc","-O2","-std=c11","-I",fw,*flags,*modules,"-o",target],check=True)
 

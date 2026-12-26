@@ -122,7 +122,9 @@ def main():
         exe = Path(folder)/"virtual.exe"
         path = Path(folder)/"stream.bin"
         source.write_text(HARNESS, encoding="ascii")
-        modules = sorted(str(p) for p in fw.glob("*.c") if p.name != "main.c")
+        # Match build.py and link exactly one detector.
+        modules = [fw / (name + ".c") for name in
+                   "dsp calibration classifier statistics anomaly uart acquisition ring_buffer".split()]
         subprocess.run(["gcc", "-std=c11", "-O2", "-I", str(fw), str(source),
                         *modules, "-o", str(exe)], check=True)
         print("case             delay cost  result and producer diagnostics")

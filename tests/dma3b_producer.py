@@ -169,7 +169,9 @@ def compile_probe(tmp):
     src=tmp/"producer.c"
     src.write_text(C,encoding="ascii")
     exe=tmp/"producer.exe"
-    modules=sorted(f for f in fw.glob("*.c") if f.name!="main.c")
+    # Match build.py and link exactly one detector.
+    modules = [fw / (name + ".c") for name in
+               "dsp calibration classifier statistics anomaly uart acquisition ring_buffer".split()]
     sp.run(["gcc","-O2","-std=c11","-DRTOS","-I"+str(fw),"-Ivendor/include","-Ivendor/win",
             src,*modules,"vendor/tasks.c","vendor/list.c","vendor/queue.c",
             "vendor/win/port.c","-lwinmm","-o",exe],cwd=d.ROOT,check=True)

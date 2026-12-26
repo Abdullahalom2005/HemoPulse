@@ -82,7 +82,9 @@ def main():
         data = Path(tmp)/"stream.bin"
         src.write_text(HARNESS, encoding="ascii")
         data.write_bytes(bytes((0xff, 1, 1, 2, 1, 2, 0xff, 1))*4096 + bytes((0, 2, 0, 2)))
-        modules = sorted(str(p) for p in FW.glob("*.c") if p.name != "main.c")
+        # Match build.py and link exactly one detector.
+        modules = [FW / (name + ".c") for name in
+                   "dsp calibration classifier statistics anomaly uart acquisition ring_buffer".split()]
         subprocess.run(["gcc", "-std=c11", "-O2", "-I", str(FW),
                         str(src), *modules, "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True, timeout=15)

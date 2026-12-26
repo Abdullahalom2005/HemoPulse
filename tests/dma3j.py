@@ -81,7 +81,10 @@ def main():
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--long',action='store_true')
     ap.add_argument('--trials',type=int,default=1)
+    ap.add_argument('--fast',action='store_true',help='test separate DSP_FAST binaries against standard arithmetic')
     args=ap.parse_args()
+    stem='hp_adaptive_fast_' if args.fast else 'hp_adaptive_'
+    print('Testing',stem+'{host,rtos}.exe',flush=True)
     if args.trials<1:ap.error('trials must be positive')
     with tempfile.TemporaryDirectory() as tmp:
         src=Path(tmp)/'adc.bin'
@@ -103,7 +106,7 @@ def main():
             host=None
             for mode in ('host','rtos'):
                 for trial in range(args.trials if mode=='rtos' else 1):
-                    exe=Path('build')/('hp_adaptive_'+mode+'.exe')
+                    exe=Path('build')/(stem+mode+'.exe')
                     p=sp.run([exe,src],capture_output=True,timeout=240)
                     rows=frames(p)
                     info=f'{name} {mode} trial={trial+1} rc={p.returncode} stderr={p.stderr[-200:]!r} tail={rows[-2:]}'

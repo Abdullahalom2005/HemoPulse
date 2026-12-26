@@ -1,0 +1,17 @@
+build,operation,calls,mean_ns,p99_ns,max_observed_ns
+reference,timer_pair,10000,24,100,500
+reference,capture_32,8192,167,200,1600
+reference,decide_record,1024,47,100,200
+reference,capture_one,262144,28,100,7600
+adaptive,timer_pair,10000,24,100,400
+adaptive,capture_32,8192,444,500,7500
+adaptive,decide_record,1024,59,100,300
+adaptive,capture_one,262144,37,100,11700
+overlap,timer_pair,10000,24,100,500
+overlap,capture_32,8192,529,700,10600
+overlap,sync_32,8192,134,800,1300
+overlap,decide_record,1024,57,100,400
+overlap,capture_one,262144,39,100,10900
+reconstruction,timer_pair,10000,25,100,400
+reconstruction,window_pipeline,2820,77789,165900,313400
+reconstruction,weak_window_pipeline,2820,175922,361800,576300

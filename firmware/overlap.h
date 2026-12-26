@@ -1,0 +1,18 @@
+#pragma once
+#include "dsp.h"
+// Single producer, single consumer. The asynchronous candidate uses three
+// slots. Reconstruction remains synchronous and reads the arrays directly.
+#ifndef RECONSTRUCT
+#ifndef WAVE_SLOTS
+#define WAVE_SLOTS 3
+#endif
+int overlap_seal(unsigned start);
+void overlap_cancel(void);
+unsigned overlap_skipped(void);
+#endif
+void overlap_sample(int index,int impedance,int scatter);
+int overlap_split(const Pulse *source,Pulse parts[3]);
+#ifdef RECONSTRUCT
+const int *window_samples(int optical);
+int window_noise(void);
+#endif

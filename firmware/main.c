@@ -34,8 +34,6 @@ static StaticTask_t control[3];
 static StackType_t stacks[3][384];
 #endif
 #define HALF 256
-/* Provisional UART bit for malformed or incomplete input, pending team review. */
-enum { INPUT_ERROR = 1u << 11 };
 _Static_assert(sizeof(Sample)==4, "expected two 16-bit ADC readings");
 #ifndef HP_DMA_VIRTUAL
 static int saw_pair;
@@ -298,11 +296,12 @@ static void Telemetry_Task(void *arg){
        exit(1);
      }
      summary(fault,peak,lost+txlost);
-#ifdef HP_REPLAY_BATCH_ACK
-     exit(lost||txlost?1:0);
-#else
-     exit(ferror(stdin)||lost||txlost?1:0);
+     int failed=lost||txlost||
+          ((fault|stats.flags)&(CAPTURE_STALLED|INPUT_ERROR|NO_WAVE));
+#ifndef HP_REPLAY_BATCH_ACK
+     failed=failed||ferror(stdin);
 #endif
+     exit(failed?1:0);
    }
 #ifdef HP_REPLAY_BATCH_ACK
    /* A quiet batch earns the same credit as one containing events. */

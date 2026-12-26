@@ -1,6 +1,28 @@
 {
-  "fragment_below_q16": 46411,
-  "giant_above_q16": 70962,
-  "validation_accuracy": 1.0,
-  "validation_size": 103
+  "training_seeds": [
+    805,
+    806,
+    807,
+    808
+  ],
+  "validation_seeds": [
+    901,
+    902,
+    903,
+    904,
+    905
+  ],
+  "noise_codes": [
+    1,
+    3,
+    5
+  ],
+  "training_size": 1236,
+  "validation_size": 1545,
+  "fragment_below_q16": 46460,
+  "giant_above_q16": 70953,
+  "float_accuracy": 1.0,
+  "quantized_threshold_accuracy": 1.0,
+  "accuracy_loss_pp": 0.0,
+  "previous_accuracy": 1.0
 }

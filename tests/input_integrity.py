@@ -1,6 +1,6 @@
 """Supplement dma_boundaries.py in the same tests directory. Run from repo root.
 Proposed fail-stop policy: retain every completed event, discard any incomplete
-pulse, report one F with INPUT_ERROR (provisional bit 2048), exit 1. No S/P/H.
+pulse, report one F with INPUT_ERROR (bit 14, value 16384), exit 1. No S/P/H.
 A well-formed one-pair quiet input is valid. No timing or RTOS claims.
 """
 import argparse
@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 from dma_boundaries import BUILD, ROOT, HIGH, QUIET, PAIR, cases, decode, rbc, waveform
 
-INPUT_ERROR = 2048
+INPUT_ERROR = 16384
 
 
 def fixtures():

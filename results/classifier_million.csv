@@ -1,0 +1,4 @@
+mode,truth,samples,detected,missed,extra,wrong_labels,single,valley,template,residual,fault,elapsed_ms
+steady,978000,489000000,978000,0,0,0,978000,0,0,0,0,29396
+burst,2000,500000,2000,0,0,0,2000,0,0,0,0,42
+overlap,20000,5000000,19953,47,0,4,47,0,9333,620,0,1075

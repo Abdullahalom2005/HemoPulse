@@ -1,3 +1,10 @@
+#ifdef HP_REPLAY_BATCH_ACK
+#if !defined(RTOS) || !defined(_WIN32) || defined(STALL_TEST) || defined(HP_DMA_VIRTUAL)
+#error HP_REPLAY_BATCH_ACK requires the standalone Win32 RTOS build
+#endif
+#include <io.h>
+#include <fcntl.h>
+#endif
 #ifdef HP_DMA_VIRTUAL
 #if defined(RTOS) || defined(STALL_TEST)
 #error HP_DMA_VIRTUAL is a standalone host replay
@@ -38,11 +45,15 @@ static Event tx[HP_CAPACITY];
 static unsigned put,get,txlost;
 static volatile int done,finished;
 
-/* One producer and one consumer, both called synchronously in this replay.
+/* One producer and one consumer, each with a private sequence counter.
    Each state transition publishes the preceding payload or releases the slot.
    Only the producer advances produced, only the consumer advances consumed. */
 enum DmaState { DMA_FREE, DMA_FILLING, DMA_READY, DMA_READING };
+#ifdef HP_REPLAY_BATCH_ACK
+typedef struct { unsigned state, count, seq, flags; } DmaHalf;
+#else
 typedef struct { unsigned state, count; } DmaHalf;
+#endif
 static DmaHalf halves[2];
 static unsigned produced,consumed;
 
@@ -56,8 +67,10 @@ static Sample *dma_begin(unsigned block){
 static int dma_complete(unsigned block,size_t count){
  DmaHalf *h=&halves[block%2];
  if(block!=produced || READ(h->state)!=DMA_FILLING || count>HALF)return 0;
- /* An empty EOF read cancels the reservation without a transfer. */
+#ifndef HP_REPLAY_BATCH_ACK
+ /* In streaming replay even an empty terminal descriptor is ordered. */
  if(!count){WRITE(h->state,DMA_FREE);return 1;}
+#endif
  h->count=(unsigned)count;
  produced++;
  WRITE(h->state,DMA_READY);
@@ -84,7 +97,109 @@ static int dma_consume(unsigned block){
  return 1;
 }
 
-#ifndef HP_DMA_VIRTUAL
+#ifdef HP_REPLAY_BATCH_ACK
+/* Finite file replay only. Compile ALL kernel units with two notification
+   entries. Backpressure belongs to Feed, never to a hardware DMA source.
+   The source runs above the three application tasks. On one core Capture
+   cannot request abort between Feed's last abort check and publication.
+   No RTOS wait is allowed in that interval. Only use finite inputs whose
+   writers can finish without waiting for output: fread can block the port. */
+enum { HP_FEED_PRIORITY=4, HP_CAPTURE_PRIORITY=3 };
+_Static_assert(configNUMBER_OF_CORES==1 && configUSE_PREEMPTION==1,
+               "streaming replay requires one preemptive core");
+_Static_assert(HP_FEED_PRIORITY>HP_CAPTURE_PRIORITY && HP_CAPTURE_PRIORITY>2,
+               "Feed must outrank Capture, then DSP and UART");
+_Static_assert(configTASK_NOTIFICATION_ARRAY_ENTRIES>=2,"need a separate DMA wake slot");
+_Static_assert(configMAX_PRIORITIES>HP_FEED_PRIORITY,"need Feed priority 4");
+enum { DMA_WAKE=1, REPLAY_BATCH=16, HP_PARTIAL_PAIR=1, HP_STREAM_END=2, HP_READ_ERROR=4 };
+static TaskHandle_t feeder;
+static StaticTask_t feed_tcb;
+static StackType_t feed_stack[384];
+static unsigned abort_req,producer_stopped,cap_seq,cls_seq,tel_seq;
+
+static void Producer_Task(void *arg){
+ (void)arg;
+ ulTaskNotifyTake(pdTRUE,portMAX_DELAY); /* released after idle startup */
+ unsigned expected=0;
+ while(!READ(abort_req)){
+   unsigned b=produced;
+   DmaHalf *h=&halves[b%2];
+   while(READ(h->state)!=DMA_FREE && !READ(abort_req))
+     ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+   if(READ(abort_req))break;
+   Sample *buf=dma_begin(b);
+   if(!buf)exit(5); /* impossible ownership violation */
+   size_t bytes=0;
+   unsigned flags=0;
+   while(bytes<sizeof dma[0] && !READ(abort_req)){
+     size_t got=fread((unsigned char*)buf+bytes,1,sizeof dma[0]-bytes,stdin);
+     bytes+=got;
+     if(ferror(stdin)){flags=HP_STREAM_END|HP_READ_ERROR;break;}
+     if(feof(stdin)){flags=HP_STREAM_END;break;}
+     if(!got){flags=HP_STREAM_END|HP_READ_ERROR;break;}
+   }
+   if(READ(abort_req)){
+     WRITE(h->state,DMA_FREE);
+     break;
+   }
+   if(bytes%sizeof *buf)flags|=HP_STREAM_END|HP_PARTIAL_PAIR;
+   h->seq=b;
+   h->flags=flags;
+   if(!dma_complete(b,bytes/sizeof *buf))exit(5);
+   if(flags&HP_STREAM_END)break;
+   xTaskNotifyGiveIndexed(capture_task,DMA_WAKE);
+   if(produced%REPLAY_BATCH==0){
+     /* At most one outstanding batch. A slot wake cannot grant credit. */
+     ++expected;
+     while(!READ(abort_req) && READ(tel_seq)!=expected)
+       ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+   }
+ }
+ WRITE(producer_stopped,1u);
+ xTaskNotifyGiveIndexed(capture_task,DMA_WAKE);
+ vTaskSuspend(NULL);
+}
+
+static void Pulse_ISR_Task(void *arg){
+ (void)arg;
+ while(!READ(idle_ready))ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
+ xTaskNotifyGive(feeder);
+ unsigned batch=0;
+ for(;;){
+   DmaHalf *h=&halves[consumed%2];
+   while(READ(h->state)!=DMA_READY)
+     ulTaskNotifyTakeIndexed(DMA_WAKE,pdTRUE,portMAX_DELAY);
+   unsigned flags=h->flags;
+   if(h->count)saw_pair=1;
+   if(h->seq!=consumed || !dma_consume(consumed))fault|=INPUT_ERROR;
+   if((flags&HP_STREAM_END) && (!saw_pair || active || (flags&(HP_READ_ERROR|HP_PARTIAL_PAIR))))
+     fault|=INPUT_ERROR;
+   if((flags&HP_STREAM_END) || (fault&INPUT_ERROR)){
+     if(fault&INPUT_ERROR){
+       WRITE(abort_req,1u);
+       if(!READ(producer_stopped))xTaskNotifyGive(feeder);
+     }
+     while(!READ(producer_stopped))
+       ulTaskNotifyTakeIndexed(DMA_WAKE,pdTRUE,portMAX_DELAY);
+     /* Feed no longer touches descriptors or stdin. Only it frees FILLING. */
+     for(unsigned i=0;i<2;i++){
+       unsigned state=READ(halves[i].state);
+       if(state==DMA_READY && READ(abort_req))WRITE(halves[i].state,DMA_FREE);
+       else if(state!=DMA_FREE)exit(5);
+     }
+     WRITE(done,1);
+     WRITE(cap_seq,++batch);
+     xTaskNotifyGive(classify);
+     vTaskSuspend(NULL);
+   }
+   xTaskNotifyGive(feeder);
+   if(consumed%REPLAY_BATCH==0){
+     WRITE(cap_seq,++batch);
+     xTaskNotifyGive(classify);
+   }
+ }
+}
+#elif !defined(HP_DMA_VIRTUAL)
 static void replay_half(unsigned block){
  Sample *buf=dma_begin(block);
  if(!buf){fault|=INPUT_ERROR;return;}
@@ -132,15 +247,28 @@ void Classify_Task(void *arg){
 #ifdef RTOS
    ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
 #endif
+#ifdef HP_REPLAY_BATCH_ACK
+   unsigned token=READ(cap_seq);
+   if(token!=READ(cls_seq)+1u)exit(5);
+#endif
    while(out!=READ(in)){
      Event e=decide(ring[out%HP_CAPACITY]);WRITE(out,out+1);
      record_event(e);
      if(put-READ(get)<HP_CAPACITY){tx[put%HP_CAPACITY]=e;WRITE(put,put+1);}else txlost++;
    }
+#ifdef HP_REPLAY_BATCH_ACK
+   WRITE(finished,READ(done) && out==READ(in));
+   WRITE(cls_seq,token);
+#else
    finished=done && out==READ(in);
+#endif
 #ifdef RTOS
    xTaskNotifyGive(telemetry);
+#ifdef HP_REPLAY_BATCH_ACK
+   if(READ(finished))vTaskSuspend(NULL);
+#else
    if(finished)vTaskSuspend(NULL);
+#endif
 #else
    return;
 #endif
@@ -152,8 +280,17 @@ static void Telemetry_Task(void *arg){
 #ifdef RTOS
    ulTaskNotifyTake(pdTRUE,portMAX_DELAY);
 #endif
+#ifdef HP_REPLAY_BATCH_ACK
+   unsigned token=READ(cls_seq);
+   if(token!=READ(tel_seq)+1u)exit(5);
+#endif
    while(get!=READ(put)){emit(tx[get%HP_CAPACITY]);WRITE(get,get+1);}
+#ifdef HP_REPLAY_BATCH_ACK
+   if(READ(finished) && get==READ(put)){
+     if(!READ(producer_stopped) || token!=READ(cap_seq))exit(5);
+#else
    if(finished && get==READ(put)){
+#endif
      /* Drain completed events before invalidating the run. */
      if(fault&INPUT_ERROR){
        unsigned losses=lost+txlost;
@@ -161,8 +298,17 @@ static void Telemetry_Task(void *arg){
        exit(1);
      }
      summary(fault,peak,lost+txlost);
+#ifdef HP_REPLAY_BATCH_ACK
+     exit(lost||txlost?1:0);
+#else
      exit(ferror(stdin)||lost||txlost?1:0);
+#endif
    }
+#ifdef HP_REPLAY_BATCH_ACK
+   /* A quiet batch earns the same credit as one containing events. */
+   WRITE(tel_seq,token);
+   xTaskNotifyGive(feeder);
+#endif
 #ifndef RTOS
    return;
 #endif
@@ -297,13 +443,28 @@ int main(int argc,char **argv){
 }
 #elif !defined(STALL_TEST)
 int main(int argc,char **argv){
+#ifdef HP_REPLAY_BATCH_ACK
+ if(argc!=2)return 2;
+ if(argv[1][0]=='-' && !argv[1][1]){
+   if(_setmode(0,_O_BINARY)==-1)return 2;
+ }else if(!freopen(argv[1],"rb",stdin))return 2;
+#else
  if(argc!=2||!freopen(argv[1],"rb",stdin))return 2;
+#endif
 #ifdef RTOS
  telemetry=xTaskCreateStatic(Telemetry_Task,"UART",384,NULL,1,stacks[0],control);
  classify=xTaskCreateStatic(Classify_Task,"DSP",384,NULL,2,stacks[1],control+1);
 #ifdef HP_WIN32_IDLE_STARTUP
+#ifdef HP_REPLAY_BATCH_ACK
+ capture_task=xTaskCreateStatic(Pulse_ISR_Task,"ADC",384,NULL,HP_CAPTURE_PRIORITY,stacks[2],control+2);
+#else
  capture_task=xTaskCreateStatic(Pulse_ISR_Task,"ADC",384,NULL,3,stacks[2],control+2);
+#endif
  if(!capture_task || !classify || !telemetry)return 4;
+#ifdef HP_REPLAY_BATCH_ACK
+ feeder=xTaskCreateStatic(Producer_Task,"Feed",384,NULL,HP_FEED_PRIORITY,feed_stack,&feed_tcb);
+ if(!feeder)return 4;
+#endif
 #else
  xTaskCreateStatic(Pulse_ISR_Task,"ADC",384,NULL,3,stacks[2],control+2);
 #endif

@@ -10,13 +10,34 @@ The tall spikes occur on one channel at a time. The small pulse near the middle 
 ## Quick start
 Use a multicore Windows machine with Python 3.10+ including Tk, MinGW gcc, g++ and size on PATH. Tested with 32-bit MinGW 6.3. No PyPI dependencies. Run commands from the project root with Python assertions enabled.
 
-    python build.py
-    python tests/bench.py
-    python dashboard/dashboard.py
+    python build.py integrated
+    python dashboard/dashboard.py --pipeline integrated
 
-Select compound to see clog and dilution together, or fault to check count suppression. The dashboard replays a complete generated stream per click. Close it before using the other scripts because all runs share build/input.bin and build/truth.csv.
+Select **compound** to see clog and dilution together or **fault** to check count suppression. The dashboard and benchmark share build/input.bin and build/truth.csv. Run one at a time.
 
-## Verification
+| Command | Purpose |
+|---|---|
+| python build.py | Original host, Win32 FreeRTOS, model, stall and profile builds. The dashboard defaults to rtos. |
+| python build.py integrated | Adaptive host pipeline with automatic alignment, shared noise guard and three waveform slots. |
+| python build.py fast | Same host pipeline with DSP_FAST. Select --pipeline integrated_fast in the dashboard. |
+| python build.py dsp | Diagnostic controls, immediate replay and ownership tests. Also available through tests/build_dsp.py. |
+| python build.py research | Host-only reconstruction experiment. |
+| python build.py verify | Build all targets and run the integration and regression suites. |
+
+## Integration status
+
+The integrated executable reads raw ADC pairs. Run `build/integrated.exe build/input.bin` after generating a stream. The host services synchronization every 32 pairs and drains the pulse FIFO every 256 pairs and at EOF. A single consumer calls `classify_next(events)` in firmware/pipeline.h with space for three events. It splits eligible windows, classifies and updates statistics. Send only the returned events to telemetry. Keep the existing public structures and use a clean rebuild.
+
+This replay models batch boundaries. Member 1 still needs to verify concurrent DMA, task scheduling and stack usage. The research fitter stays outside capture. Check the UART trailer even on exit 0. An F trailer withholds totals, even if earlier event frames exist.
+
+The [24 checks](results/integration.csv) compare immediate and batched replay on 20 streams, allowing queue depth to differ, then exercise missing edges and exhausted slots on both batch builds. Repeat with `python build.py verify` and inspect build/integration.csv.
+
+- Both integrated modes matched each other. The steady and burst fixtures matched all 10,000 and 2,000 expected labels respectively. The compound fixture gave the same counts as the original detector but different sizing statistics.
+- A fourth outstanding waveform exhausted three slots and withheld counts with zero FIFO losses. A +200 mid-pulse step still stalled this fixture and withheld totals.
+- Agreement with immediate processing can preserve missed detections. Severe interference produced 118 events for 120 inputs. Mixed and triple overlaps produced 110/120 and 156/180. These cases need further detector validation.
+
+## Additional verification
+
 - python tests/bench.py mixed 2 44 16 runs a single scenario with noise, seed and gain. The full suite writes results/results.csv.
 - python tests/stress_test.py runs 27 cases and writes results/stress.csv.
 - python tests/equivalence_test.py compares the latest binary across C, C++ and FreeRTOS, excluding queue high-water differences.
@@ -74,6 +95,7 @@ HemoPulse/
 │   ├── reconstruction.c      M2  Template and scatter reconstruction, quality scoring
 │   ├── reconstruction.h      M2  Methods, quality flags and result types
 │   ├── dsp.c                 M2  Pulse features
+│   ├── pipeline.h            M2/M3  Single-consumer event processing
 │   ├── dsp.h                 M2  Shared data types and API
 │   ├── fixed_point.h         M2  Q16.16 limits
 │   ├── calibration.c         M2  Gain and unit conversion
@@ -95,7 +117,8 @@ HemoPulse/
 │   ├── equivalence_test.py   M4  Compare replay outputs
 │   ├── stall.c               M1  Queue capacity and overflow
 │   ├── profile.c             M2  Host timing
-│   ├── build_dsp.py          M2  Isolated host builds
+│   ├── build_dsp.py          M2  Compatibility wrapper for build.py dsp
+│   ├── check_integration.py  M2/M3  Batch and fault regressions
 │   ├── build_reconstruction.py M2 Generate weights and compile replay
 │   ├── build_million.py      M2  Build benchmarks and report firmware object sizes
 │   ├── million_dsp.c         M2  Stream one million synthetic events through capture
@@ -107,7 +130,7 @@ HemoPulse/
 │   ├── classifier_contract.c M3  Boundary, recovery and delayed-reader tests
 │   ├── check_classifier.py   M3  Cross-build classifications and indices
 │   ├── verify_reconstruction.py M2 Synthetic controls and float checks
-│   ├── dsp_replay.c          M2  Optional calibration input
+│   ├── dsp_replay.c          M2  Immediate and batched host replay
 │   ├── sync_challenge.py     M2  Pulse shapes, lag and shared noise
 │   ├── plot_sync.py          M2  Delay tracking figure
 │   ├── overlap_challenge.py  M2  Pair, triple and off-axis controls
@@ -153,6 +176,9 @@ HemoPulse/
 ├── requirements.txt          M5  Runtime requirements
 └── README.md                 M5  Team setup and integration notes
 ```
+
+<details>
+<summary>DSP experiments, historical results and performance measurements</summary>
 
 ## Member 2 DSP experiment
 
@@ -430,6 +456,8 @@ The lightweight detector has different behavior. Do not substitute it on speed a
 1. Member 4 should replay independent shapes, variable channel ratios and noisy blanks. Investigate missed and extra events, including those outside scoring windows.
 2. Member 5 should confirm the new run flag names and the count-only display. Review confidence calibration on unseen inputs.
 3. Member 1 should measure worst-case cycles and stack usage. Repeat the million-event suite with FreeRTOS queues and telemetry enabled before treating this search as firmware-ready. Keep the host experiment opt-in until then.
+
+</details>
 
 ## Data format
 Each sample pair contains two little-endian 16-bit words with 12-bit impedance and scatter. Nominal baseline is 512. Volume gain is 16 codes/fL. ADC rate is 5 MSPS per channel.

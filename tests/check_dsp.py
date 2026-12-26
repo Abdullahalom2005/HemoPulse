@@ -45,12 +45,14 @@ def verify_in_temp(target):
                      ('correct_plt','true_plt','missed','extra_triggers','extra_counts','lost')})
     for case in ('normal','mixed','clog','compound','burst','fault'):
         truth = generate(case,2,44,16)
-        rows = decode(subprocess.check_output([target,path]))
+        proc = subprocess.run([target,path],capture_output=True)
+        rows = decode(proc.stdout)
         summary = next(r for r in rows if r[0] in ('S','F'))
         if case=='fault':
-            assert summary[0]=='F' and summary[1]&2
+            assert proc.returncode==1 and summary[0]=='F' and summary[1]&2
+            assert not any(r[0] in ('S','H','P') for r in rows)
             continue
-        assert summary[0]=='S' and summary[3]==0
+        assert proc.returncode==0 and summary[0]=='S' and summary[3]==0
         events = [r for r in rows if r[0]=='E']
         assert len(events)==len(truth)
         assert all(abs(e[1]-t[0])<=16 for e,t in zip(events,truth))

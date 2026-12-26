@@ -1,20 +1,9 @@
-import binascii,subprocess,time,sys,csv,statistics
+import sys,csv,statistics
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'simulation'))
 from generate import generate
-def run(name):
-    before=time.perf_counter()
-    p=subprocess.run(['build/'+name+'.exe','build/input.bin'],capture_output=True,timeout=35,check=True)
-    ms=(time.perf_counter()-before)*1000
-    Path('build/'+name+'.uart').write_bytes(p.stdout)
-    rows=[]
-    for line in p.stdout.splitlines():
-        raw,crc=line.split(b'*')
-        assert binascii.crc_hqx(raw,65535)==int(crc,16)
-        seq,key,*nums=raw.decode().split(',')
-        assert int(seq)==len(rows)
-        rows.append([key,*map(int,nums)])
-    return rows,ms
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'dashboard'))
+from uart_decoder import run_replay as run
 
 def test(case,noise,seed,gain):
     truth=generate(case,noise,seed,gain)

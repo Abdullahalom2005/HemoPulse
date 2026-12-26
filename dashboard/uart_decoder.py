@@ -1,4 +1,5 @@
-import binascii
+import binascii, subprocess, time
+from pathlib import Path
 
 def decode(data):
     rows=[]
@@ -20,3 +21,20 @@ def flags(mask):
            'Baseline recovery','Count without sizing','Waveform unavailable','Unreliable measurement',
            'Input error','Capture stalled']
     return ', '.join(name for i,name in enumerate(names) if mask&(1<<i)) or 'No flags'
+
+
+def run_replay(name):
+    binary=Path(__file__).resolve().parents[1]/'build'/(name+'.exe')
+    before=time.perf_counter()
+    proc=subprocess.run([binary,'build/input.bin'],capture_output=True,timeout=35)
+    ms=(time.perf_counter()-before)*1000
+    if proc.returncode not in (0,1):
+        proc.check_returncode()
+    rows=decode(proc.stdout)
+    if any(r[0]=='F' for r in rows):
+        if rows[-1][0]!='F' or any(r[0] in ('P','H') for r in rows):
+            raise ValueError('Invalid fault output')
+    else:
+        proc.check_returncode()
+    Path('build',name+'.uart').write_bytes(proc.stdout)
+    return rows,ms

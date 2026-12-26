@@ -34,7 +34,24 @@ struct Chain {
 int main(int argc,char **argv){
  if(argc!=2||!freopen(argv[1],"rb",stdin))return 2;
  Chain c;Sample x;
- while(fread(&x,sizeof x,1,stdin))c.step(x);
- c.flush();summary(c.flags,c.depth,0);
+ bool saw_pair=false;
+ for(;;){
+   size_t n=fread(&x,1,sizeof x,stdin);
+   if(n!=sizeof x){
+     if(n || ferror(stdin) || !feof(stdin) || !saw_pair || c.pulse.n)
+       c.flags|=INPUT_ERROR;
+     break;
+   }
+   if(x.z>4095 || x.s>4095){
+     if(x.z>4095)c.flags|=ZFAIL;
+     if(x.s>4095)c.flags|=SFAIL;
+     c.flags|=INPUT_ERROR;
+     break;
+   }
+   saw_pair=true;
+   c.step(x);
+ }
+ summary(c.flags,c.depth,0);
  fprintf(stderr,"estimated cycles %llu\n",48ULL*c.time+1400ULL*stats.total);
+ return ((c.flags|stats.flags)&(INPUT_ERROR|CAPTURE_STALLED|NO_WAVE))?1:0;
 }

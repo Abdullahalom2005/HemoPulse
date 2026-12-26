@@ -2,9 +2,11 @@ import binascii,subprocess,time,sys,csv,statistics
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'simulation'))
 from generate import generate
-def run(name):
+def run(name,expected_exit=0):
     before=time.perf_counter()
-    p=subprocess.run(['build/'+name+'.exe','build/input.bin'],capture_output=True,timeout=35,check=True)
+    p=subprocess.run(['build/'+name+'.exe','build/input.bin'],capture_output=True,timeout=35,check=False)
+    if p.returncode!=expected_exit:
+        raise RuntimeError(f"{name} exit {p.returncode}, expected {expected_exit}, tail={p.stdout[-120:]!r}")
     ms=(time.perf_counter()-before)*1000
     Path('build/'+name+'.uart').write_bytes(p.stdout)
     rows=[]
@@ -18,9 +20,10 @@ def run(name):
 
 def test(case,noise,seed,gain):
     truth=generate(case,noise,seed,gain)
-    rows,ms=run('host')
-    other,_=run('model')
-    real,_=run('rtos')
+    rc=int(case=='fault')
+    rows,ms=run('host',rc)
+    other,_=run('model',rc)
+    real,_=run('rtos',rc)
     # Queue depth depends on OS scheduling.
     def normalize(r):return [x[:2]+x[3:] if x[0] in ('S','F') else x for x in r]
     assert normalize(rows)==normalize(other)==normalize(real)
@@ -28,7 +31,8 @@ def test(case,noise,seed,gain):
     assert s[3]==0
     print(case,noise,s,flush=True)
     if case=='fault':
-        assert s[0]=='F' and s[1]&2
+        for frames in (rows,other,real):
+            assert frames==[['F',16384|2,0,0]], frames[-2:]
         return [case,noise,len(truth),'suppressed','','',s[1],s[2],round(ms,2)]
     assert s[0]=='S'
     expected={'micro':64,'macro':128,'wide':256,'clog':16,'compound':48,'drift':4}.get(case,0)

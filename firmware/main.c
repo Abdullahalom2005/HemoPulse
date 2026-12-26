@@ -15,6 +15,18 @@
 static int pair_due(unsigned j,unsigned n);
 #endif
 #include "acquisition.h"
+#ifdef HP_ADAPTIVE_REPLAY
+/* Desktop file replay only. No hardware DMA pacing or throughput claim. */
+#if !defined(DSP_EXPERIMENT) || !defined(AUTO_SYNC) || !defined(SHARED_GUARD) || !defined(OVERLAP) || defined(RECONSTRUCT) || defined(HP_DMA_VIRTUAL) || defined(STALL_TEST)
+#error Invalid adaptive replay configuration
+#endif
+#if defined(RTOS) && !defined(HP_REPLAY_BATCH_ACK)
+#error Adaptive RTOS replay needs the finite-file producer
+#endif
+#include "channel_sync.h"
+#include "overlap.h"
+_Static_assert(WAVE_SLOTS==3,"adaptive replay requires three waveform slots");
+#endif
 #ifdef RTOS
 #include "FreeRTOS.h"
 #include "task.h"
@@ -80,6 +92,23 @@ static int dma_consume(unsigned block){
  if(block!=consumed || READ(h->state)!=DMA_READY)return 0;
  WRITE(h->state,DMA_READING);
  const Sample *buf=dma[block%2];
+#ifdef HP_ADAPTIVE_REPLAY
+ /* Capture owns the baseline and this half until DMA_FREE. Match the
+    synchronous reference's 32-pair sync cadence, including short tails. */
+ unsigned used=0;
+ while(used<h->count){
+   Sample x=buf[used];
+   if(x.z>4095 || x.s>4095){
+     if(x.z>4095)fault|=ZFAIL;
+     if(x.s>4095)fault|=SFAIL;
+     fault|=INPUT_ERROR;
+     break;
+   }
+   capture(x);
+   if(++used%32==0)service_sync(buf+used-32,32);
+ }
+ if(used%32)service_sync(buf+used-used%32,used%32);
+#else
  for(unsigned i=0;i<h->count;i++){
 #ifdef HP_DMA_VIRTUAL
    if(!pair_due(i+1,h->count))break;
@@ -90,6 +119,7 @@ static int dma_consume(unsigned block){
      break;
    }
  }
+#endif
  consumed++;
  WRITE(h->state,DMA_FREE);
  return 1;
@@ -109,7 +139,13 @@ _Static_assert(HP_FEED_PRIORITY>HP_CAPTURE_PRIORITY && HP_CAPTURE_PRIORITY>2,
                "Feed must outrank Capture, then DSP and UART");
 _Static_assert(configTASK_NOTIFICATION_ARRAY_ENTRIES>=2,"need a separate DMA wake slot");
 _Static_assert(configMAX_PRIORITIES>HP_FEED_PRIORITY,"need Feed priority 4");
-enum { DMA_WAKE=1, REPLAY_BATCH=16, HP_PARTIAL_PAIR=1, HP_STREAM_END=2, HP_READ_ERROR=4 };
+#ifdef HP_ADAPTIVE_REPLAY
+/* Give DSP and UART a turn after each half, including empty batches. */
+enum { REPLAY_BATCH=1 };
+#else
+enum { REPLAY_BATCH=16 };
+#endif
+enum { DMA_WAKE=1, HP_PARTIAL_PAIR=1, HP_STREAM_END=2, HP_READ_ERROR=4 };
 static TaskHandle_t feeder;
 static StaticTask_t feed_tcb;
 static StackType_t feed_stack[384];
@@ -185,6 +221,9 @@ static void Pulse_ISR_Task(void *arg){
        if(state==DMA_READY && READ(abort_req))WRITE(halves[i].state,DMA_FREE);
        else if(state!=DMA_FREE)exit(5);
      }
+#ifdef HP_ADAPTIVE_REPLAY
+     overlap_cancel(); /* discard only the producer's unfinished window */
+#endif
      WRITE(done,1);
      WRITE(cap_seq,++batch);
      xTaskNotifyGive(classify);
@@ -234,7 +273,12 @@ static void Pulse_ISR_Task(void *arg){
    if(done)vTaskSuspend(NULL);
    if(block%16==15)vTaskDelay(1);
 #else
+#ifdef HP_ADAPTIVE_REPLAY
+   if(done)overlap_cancel();
+   return;
+#else
    if(done||block%16==15)return;
+#endif
 #endif
  }
 }
@@ -250,9 +294,21 @@ void Classify_Task(void *arg){
    if(token!=READ(cls_seq)+1u)exit(5);
 #endif
    while(out!=READ(in)){
+#ifdef HP_ADAPTIVE_REPLAY
+     Pulse source=ring[out%HP_CAPACITY],parts[3];
+     int count=source.s && !source.qc ? overlap_split(&source,parts) : 0;
+     if(!count)parts[count++]=source;
+     WRITE(out,out+1);
+     for(int i=0;i<count;i++){
+       Event e=decide(parts[i]);
+       record_event(e);
+       if(put-READ(get)<HP_CAPACITY){tx[put%HP_CAPACITY]=e;WRITE(put,put+1);}else txlost++;
+     }
+#else
      Event e=decide(ring[out%HP_CAPACITY]);WRITE(out,out+1);
      record_event(e);
      if(put-READ(get)<HP_CAPACITY){tx[put%HP_CAPACITY]=e;WRITE(put,put+1);}else txlost++;
+#endif
    }
 #ifdef HP_REPLAY_BATCH_ACK
    WRITE(finished,READ(done) && out==READ(in));
@@ -288,6 +344,10 @@ static void Telemetry_Task(void *arg){
      if(!READ(producer_stopped) || token!=READ(cap_seq))exit(5);
 #else
    if(finished && get==READ(put)){
+#endif
+#ifdef HP_ADAPTIVE_REPLAY
+     fprintf(stderr,"ADAPT skip=%u cap=%u tx=%u total=%u peak=%u\n",
+             overlap_skipped(),lost,txlost,stats.total,peak);
 #endif
      /* Drain completed events before invalidating the run. */
      if(fault&INPUT_ERROR){

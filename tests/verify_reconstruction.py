@@ -11,10 +11,14 @@ from advanced_reference import oracle
 
 SEEDS=(71221,75709,83177,93139,99877)
 
-def replay(data,path):
+def replay(data,path,expected_exit=0):
     path.write_bytes(data)
-    proc=subprocess.run([ROOT/'build/reconstruct.exe',path],capture_output=True,check=True,timeout=45)
+    proc=subprocess.run([ROOT/'build/reconstruct.exe',path],capture_output=True,check=False,timeout=45)
+    assert proc.returncode==expected_exit,(proc.returncode,expected_exit,proc.stderr[-200:])
     frames=decode(proc.stdout)
+    if expected_exit:
+        assert not any(r[0] in ('S','P','H') for r in frames)
+        assert sum(r[0]=='F' for r in frames)==1
     events=[r for r in frames if r[0]=='E']
     diagnostics=[list(map(int,r.split(b','))) for r in proc.stderr.splitlines()]
     trailer=next(r for r in frames if r[0] in ('S','F'))
@@ -116,9 +120,12 @@ def quality_tests(path):
     checks=[]
     for z,s,n,tail,mask in [(800,540,14,60,2),(700,650,100,60,4),(700,650,9,0,4),(4095,650,10,60,8)]:
         data=PAIR.pack(512,512)*100+PAIR.pack(z,s)*n+PAIR.pack(512,512)*tail
-        events,diag,trailer=replay(data,path)
+        events,diag,trailer=replay(data,path,expected_exit=int(tail==0))
         assert diag and all(d[4]&mask and not d[5] for d in diag)
-        assert trailer[0]=='F' if mask==8 or n>=96 else trailer[6:8]==[0,0]
+        if tail==0:
+            assert trailer[0]=='F' and trailer[1]&16384,trailer
+        else:
+            assert trailer[0]=='F' if mask==8 else trailer[0]=='S' and trailer[6:8]==[0,0]
         checks.append([z,s,n,tail,diag[0][3],diag[0][4],diag[0][5],trailer[0]])
     # A weak plateau crosses the trigger but has poor signal-to-noise.
     # Exercise the SQI independently of template selection and the classifier.

@@ -10,13 +10,104 @@ The tall spikes occur on one channel at a time. The small pulse near the middle 
 ## Quick start
 Use a multicore Windows machine with Python 3.10+ including Tk, MinGW gcc, g++ and size on PATH. Tested with 32-bit MinGW 6.3. No PyPI dependencies. Run commands from the project root with Python assertions enabled.
 
-    python build.py
-    python tests/bench.py
-    python dashboard/dashboard.py
+    python build.py integrated
+    python dashboard/dashboard.py --pipeline integrated
 
-Select compound to see clog and dilution together, or fault to check count suppression. The dashboard replays a complete generated stream per click. Close it before using the other scripts because all runs share build/input.bin and build/truth.csv.
+Select **compound** to see clog and dilution together or **fault** to check count suppression. The dashboard and benchmark share build/input.bin and build/truth.csv. Run one at a time.
 
-## Verification
+| Command | Purpose |
+|---|---|
+| python build.py | Original host, Win32 FreeRTOS, model, stall and profile builds. The dashboard defaults to rtos. |
+| python build.py integrated | Adaptive host pipeline with automatic alignment, shared noise guard and three waveform slots. |
+| python build.py fast | Same host pipeline with DSP_FAST. Select --pipeline integrated_fast in the dashboard. |
+| python build.py dsp | Diagnostic controls, immediate replay and ownership tests. Also available through tests/build_dsp.py. |
+| python build.py research | Host-only reconstruction experiment. |
+| python build.py verify | Build reference and DSP targets and run DSP integration and reconstruction regressions. |
+| python build.py --adaptive-replay | Build adaptive host and acknowledged Win32 FreeRTOS replay. |
+| python build.py --adaptive-replay --fast | Build separate DSP_FAST adaptive replay executables. |
+| python build.py --adaptive-independent | Build experimental independent adaptive DMA simulation with explicit overrun detection. |
+
+## Integration status
+
+The integrated executable reads raw ADC pairs. Run `build/integrated.exe build/input.bin` after generating a stream. The host services synchronization every 32 pairs and drains the pulse FIFO every 256 pairs and at EOF. A single consumer calls `classify_next(events)` in firmware/pipeline.h with space for three events. It splits eligible windows, classifies and updates statistics. Send only the returned events to telemetry. Keep the existing public structures and use a clean rebuild.
+
+This replay models batch boundaries. Separate DMA and FreeRTOS experiments verify buffer ownership, task coordination, overload handling and replay equivalence on a Windows host. Physical acquisition deadlines and target stack safety remain unverified. The research fitter stays outside capture. Check the UART trailer even on exit 0. An F trailer withholds totals, even if earlier event frames exist.
+
+The [24 checks](results/integration.csv) compare immediate and batched replay on 20 streams, allowing queue depth to differ, then exercise missing edges and exhausted slots on both batch builds. Repeat with `python build.py verify` and inspect build/integration.csv.
+
+- Both integrated modes matched each other. The steady and burst fixtures matched all 10,000 and 2,000 expected labels respectively. The compound fixture gave the same counts as the original detector but different sizing statistics.
+- A fourth outstanding waveform exhausted three slots and withheld counts with zero FIFO losses. A +200 mid-pulse step still stalled this fixture and withheld totals.
+- Agreement with immediate processing can preserve missed detections. Severe interference produced 118 events for 120 inputs. Mixed and triple overlaps produced 110/120 and 156/180. These cases need further detector validation.
+
+## DMA and FreeRTOS verification
+
+The reference acquisition pipeline remains the default build. Adaptive replay and independent acquisition are opt-in experimental configurations.
+
+### Execution modes
+
+- Reference replay uses acquisition.c with separate capture, classification and telemetry tasks in the Win32 FreeRTOS build.
+- Adaptive replay uses automatic channel alignment, shared baseline protection and three FIFO waveform slots. Per-half acknowledgements make file replay deterministic.
+- Independent adaptive acquisition uses a separate mock producer without downstream batch acknowledgements. Busy DMA halves cause an explicit overrun refusal.
+- The DMA model uses two halves of 256 sample pairs. At 5 million pairs per second, each full half represents 51.2 microseconds of input.
+
+### Functional verification
+
+| Test | Coverage |
+|---|---|
+| tests/dma_ownership.py | Buffer state transitions and ordered handoff |
+| tests/dma_boundaries.py | 70 boundary cases per tested executable |
+| tests/input_integrity.py | 174 input integrity checks per tested executable |
+| tests/stall_matrix.py | 18 queue saturation and recovery cases |
+| tests/dma_cadence.py | Eight host and FreeRTOS cadence replays |
+| tests/dma3c_integration.py | Producer coordination and 240 randomized completion checks |
+| tests/dma3j.py | Adaptive replay, malformed ADC input and baseline recovery |
+| tests/dma3s.py | 35 deterministic deadline and overload cases |
+| tests/dma3x.py | Independent acquisition and forced DMA reuse refusals |
+| tests/dma3y.py | Emulated Cortex-M instruction profiling |
+| tests/dma3z.py | ARM linked-memory and compiler stack-frame audit |
+
+The acknowledged adaptive replay passed 204 checks for each of the standard and DSP_FAST configurations using --long --trials 3. Steady and burst fixtures retained 10,000 and 2,000 events respectively. These checks establish functional replay behaviour.
+
+Independent native scheduling experiments observed collisions at a 51.2 microsecond publication interval. Windows scheduling does not establish physical DMA deadline compliance.
+
+### Input integrity
+
+An unfinished pulse at EOF invalidates the measurement. INPUT_ERROR is 16384 and CAPTURE_STALLED is 32768. An F trailer suppresses final counts. Diagnostic replay may retain an incomplete event marked unreliable. Production-style replay discards the unfinished pulse.
+
+A directed comparison across 15 executable configurations and two unfinished pulse widths passed all 30 cases. Every tested configuration returned exit code 1 and withheld summary and histogram frames.
+
+### ARM resource estimates
+
+The following linked-memory estimates use an ARM32 layout shim with newlib-nano, static FreeRTOS allocations, a 2 KiB interrupt-stack reserve and a 4 KiB heap reserve.
+
+| Configuration | Modeled SRAM (bytes) | Margin below 32 KiB (bytes) |
+|---|---:|---:|
+| Reference | 25304 | 7464 |
+| Adaptive standard | 28272 | 4496 |
+| Adaptive DSP_FAST | 28280 | 4488 |
+
+All six audited Cortex-M4 and Cortex-M7 configurations contained zero detected floating-point helpers. Actual board startup, drivers and target-port allocations remain outside this estimate. Stack frames are compiler estimates and exclude callees. Target stack high-water measurements are pending.
+
+### ARM timing limitations
+
+Dynamic instruction counts were obtained using Unicorn 2.1.4 and Arm GNU Toolchain 16.2.Rel1. The following Cortex-M7 results use the 20,000 events/s fixture.
+
+| Configuration | Capture instructions/pair | Mean Layer 2 instructions/event | Maximum decide instructions in fixture |
+|---|---:|---:|---:|
+| Reference | 112.79 | 331.5 | 142 |
+| Adaptive standard | 355.82 | 1931.2 | 405 |
+| Adaptive DSP_FAST | 315.72 | 1716.2 | 190 |
+
+Layer 2 includes applicable overlap processing, classification, statistics and TX enqueue operations.
+
+At 5 million sample pairs/s, acquisition has 16 cycles per pair at 80 MHz and 96 cycles per pair at 480 MHz. Under a one-cycle-per-instruction estimate, all three acquisition configurations exceed both budgets. At 80 MHz the 15 microsecond classification budget provides 1200 cycles. The adaptive Layer 2 averages exceed this estimate, although the isolated decision function fits the estimate.
+
+Instruction counts are emulated observations. Cycle estimates depend on processor throughput, memory behaviour and scheduling overhead. Hardware throughput, worst-case execution time and sustained zero-loss operation remain unverified.
+
+The C++ model currently represents the reference acquisition pipeline. Adaptive model equivalence remains pending.
+
+## Additional verification
+
 - python tests/bench.py mixed 2 44 16 runs a single scenario with noise, seed and gain. The full suite writes results/results.csv.
 - python tests/stress_test.py runs 27 cases and writes results/stress.csv.
 - python tests/equivalence_test.py compares the latest binary across C, C++ and FreeRTOS, excluding queue high-water differences.
@@ -74,6 +165,7 @@ HemoPulse/
 │   ├── reconstruction.c      M2  Template and scatter reconstruction, quality scoring
 │   ├── reconstruction.h      M2  Methods, quality flags and result types
 │   ├── dsp.c                 M2  Pulse features
+│   ├── pipeline.h            M2/M3  Single-consumer event processing
 │   ├── dsp.h                 M2  Shared data types and API
 │   ├── fixed_point.h         M2  Q16.16 limits
 │   ├── calibration.c         M2  Gain and unit conversion
@@ -95,7 +187,8 @@ HemoPulse/
 │   ├── equivalence_test.py   M4  Compare replay outputs
 │   ├── stall.c               M1  Queue capacity and overflow
 │   ├── profile.c             M2  Host timing
-│   ├── build_dsp.py          M2  Isolated host builds
+│   ├── build_dsp.py          M2  Compatibility wrapper for build.py dsp
+│   ├── check_integration.py  M2/M3  Batch and fault regressions
 │   ├── build_reconstruction.py M2 Generate weights and compile replay
 │   ├── build_million.py      M2  Build benchmarks and report firmware object sizes
 │   ├── million_dsp.c         M2  Stream one million synthetic events through capture
@@ -107,13 +200,17 @@ HemoPulse/
 │   ├── classifier_contract.c M3  Boundary, recovery and delayed-reader tests
 │   ├── check_classifier.py   M3  Cross-build classifications and indices
 │   ├── verify_reconstruction.py M2 Synthetic controls and float checks
-│   ├── dsp_replay.c          M2  Optional calibration input
+│   ├── dsp_replay.c          M2  Immediate and batched host replay
 │   ├── sync_challenge.py     M2  Pulse shapes, lag and shared noise
 │   ├── plot_sync.py          M2  Delay tracking figure
 │   ├── overlap_challenge.py  M2  Pair, triple and off-axis controls
 │   ├── plot_overlap.py       M2  Overlap replay examples
 │   ├── dsp_challenge.py      M2  DSP development signals and scoring
 │   ├── recovery_noise.py     M2  Noisy channel step and recovery delay sweep
+│   ├── benchmark_fast.py     M2  Isolated host timings and ARM object audit
+│   ├── fast_math.c           M2  Reciprocal arithmetic checks
+│   ├── fast_parity.py        M2  ADC replay equivalence
+│   ├── gate_limit.py         M2  Wide-pulse, clog and stall boundaries
 │   ├── common_steps.py       M2  Large common offsets and stall rejection
 │   ├── review_asymmetric.py  M2  Single-channel steps and width comparison
 │   ├── overlap_owner.c       M2  Delayed-reader buffer checks
@@ -149,6 +246,9 @@ HemoPulse/
 ├── requirements.txt          M5  Runtime requirements
 └── README.md                 M5  Team setup and integration notes
 ```
+
+<details>
+<summary>DSP experiments, historical results and performance measurements</summary>
 
 ## Member 2 DSP experiment
 
@@ -308,7 +408,17 @@ Keep acquisition.c as the reference. Run `python tests/build_dsp.py` then `pytho
 
 For the opt-in integration build use -DDSP_EXPERIMENT -DAUTO_SYNC -DSHARED_GUARD -DOVERLAP -DWAVE_SLOTS=3 with adaptive_dsp.c, channel_sync.c, overlap.c, dsp.c, calibration.c, classifier.c, statistics.c, anomaly.c, uart.c and ring_buffer.c plus Member 1's RTOS task entry and port. Omit acquisition.c and RECONSTRUCT. The controlled slot test isolates ownership using DSP_EXPERIMENT and OVERLAP only. The host service_sync routine assumes serialized access after each 32-pair slice. Snapshot the baseline and protect delay handoff and DMA lifetime before asynchronous use.
 
-**Large shared offsets.** The 200-pulse fixture uses width 20, period 500, increments 1440/936 and uniform ±1 noise. Above 64 codes the detector requires 112 stable samples and matching channel offsets within 10 codes, capped at 128 smoothed codes. The +70 and +100 cases retain 200 RBCs between pulses and reject one contaminated event during a pulse. At +200 the run fails closed. An unrecovered full window or a prolonged blind interval raises CAPTURE_STALLED. A recovered truncated event remains locally unreliable. The 80-sample flat controls at 70, 100 and 1440 codes remain detectable. A sufficiently long equal-height plateau can mimic a step. This heuristic does not disambiguate arbitrary waveforms. The shared firmware header is the flag authority. Keep INPUT_ERROR separate from COUNT_ONLY and use the F trailer for count validity regardless of process status.
+**Large shared offsets.** The 200-pulse fixture uses width 20, period 500, increments 1440/936 and uniform ±1 noise. Above 64 codes the detector requires 112 stable samples and matching channel offsets within 10 codes, capped at 128 smoothed codes. The +70 and +100 cases retain 200 RBCs between pulses and reject one contaminated event during a pulse. At +200 the run fails closed. See the separate gate-duration rules below. A recovered truncated event remains locally unreliable. The 80-sample flat controls at 70, 100 and 1440 codes remain detectable. A sufficiently long equal-height plateau can mimic a step. This heuristic does not disambiguate arbitrary waveforms. The shared firmware header is the flag authority. Keep INPUT_ERROR separate from COUNT_ONLY and use the F trailer for count validity regardless of process status.
+
+### Wide pulses and capture stalls
+
+Compile **all** adaptive units including statistics.c with DSP_EXPERIMENT. Public headers, slot ownership and scheduling are unchanged. The legacy acquisition build retains its conservative width rule because it lacks a separate gate watchdog.
+
+At 5 MSPS the 96-sample buffer spans 19.2 µs. After it fills, the adaptive detector continues observing the gate for up to 64 more samples without writing past the buffer. A clean release before 160 measured samples rejects that event as unknown with confidence zero and UNRELIABLE. The reported 96-sample width is a lower bound. The event contributes neither size nor count nor coincidence correction. A learned baseline of 63 intervals can still raise CLOG if the interval more than doubles and that width lower bound exceeds 1.5 times the baseline mean. The wide event cannot train the baseline. This warns of possible clogging without determining the cause.
+
+A gate accumulating 160 samples (32 µs) latches CAPTURE_STALLED even after a later release. Flushing a still-open full window at EOF also suppresses counts. A confirmed baseline step follows its existing recovery path. The 160-sample cutoff is an engineering policy, not a physical limit on legitimate widths.
+
+Run `python tests/build_dsp.py`, `python tests/build_reconstruction.py`, then `python tests/gate_limit.py`. The five host modes replay 70 ordinary rectangles, a test event and three trailing controls except in the EOF case. A 93-sample rectangle gives a 96-sample gate and S with 8192 at normal spacing or 8208 after a long gap. A 157-sample rectangle gives a 160-sample gate and F with 40960. This is separate from concurrent FreeRTOS verification.
 
 ### Noisy recovery
 
@@ -386,12 +496,38 @@ For reproduction use a Windows checkout with MinGW, Python and local Git history
     python tests/verify_reconstruction.py
     .\build\million_dsp.exe
 
+### Opt-in adaptive capture optimization
+
+Member 1 can continue testing commit 6adc5fd. The default build, public structures, three-slot waveform protocol, classifier thresholds and scheduling are unchanged. To test the candidate add `-DDSP_FAST` alongside `-DDSP_EXPERIMENT` for both adaptive_dsp.c and calibration.c. Leave it off to select the reference. No new firmware translation unit is needed.
+
+The candidate inlines the median and smoothing filter. It defers impulse peak limiting to accumulated samples, including the Ch1-only path. Fixed zero-delay builds skip delay-line writes. Auto-sync retains history for later lag changes. Baseline and noise tracking still run at sample cadence. Calibration prepares truncated reciprocals at setup. Volume uses the high product and a remainder check. Area uses a scaled product and a bounded correction for nonnegative ADC sums. No classifier work runs inside capture.
+
+Run from the repository root with MinGW, Python, arm-none-eabi-gcc and arm-none-eabi-objdump available. The harness uses separate opt_ binaries. If needed it first runs the existing reconstruction build to generate templates.h.
+
+    python tests/benchmark_fast.py
+    python tests/fast_parity.py
+
+**Verification.** The arithmetic test exercised 435,965 valid calibration input combinations and 7,847,371 pairs of volume and area comparisons including saturation, threshold neighbors and random values. The [wire comparison](results/fast_parity.csv) covered 105 streams for each adaptive configuration. All 20,613 event records and the complete UART streams, diagnostics and exit codes matched their respective controls. These tests compare implementations, not ground-truth accuracy.
+
+**Host timings.** [Windows results](results/fast_host.csv) use the median of seven run means across 8,192 blocks of 32 sample pairs per run. The same synthetic waveform sequence is used for each variant. Capture excludes sync, valley splitting, classification and UART. These observations include Windows timer and scheduling noise.
+
+| Build | Capture per 32 pairs (ns) | Decide and record per event (ns) |
+|---|---:|---:|
+| Lightweight acquisition.c | 533 | 145 |
+| Adaptive reference | 1,425 | 184 |
+| Adaptive candidate | 1,181 | 169 |
+| Auto-sync, guard and overlap reference | 1,754 | 178 |
+| Auto-sync, guard and overlap candidate | 1,046 | 128 |
+
+The lightweight detector has different behavior. Do not substitute it on speed alone. Peaks exceeded the 6.4 µs budget for 32 pairs, including large timer-only outliers. Validate on the target before promotion. The [Cortex-M4/M7 object audit](results/fast_arm.csv) uses -O2, Thumb and soft-float ABI. It found no division helper relocations in candidate volume, area_q16, features or decide. Two unsigned division helper calls remain in calibration setup. Function instruction counts include all paths and are not cycle counts. Inlining increases the size of capture itself. The 16-cycle budget at 80 MHz remains unverified.
+
 ### Before merging
 
 1. Member 4 should replay independent shapes, variable channel ratios and noisy blanks. Investigate missed and extra events, including those outside scoring windows.
 2. Member 5 should confirm the new run flag names and the count-only display. Review confidence calibration on unseen inputs.
 3. Member 1 should measure worst-case cycles and stack usage. Repeat the million-event suite with FreeRTOS queues and telemetry enabled before treating this search as firmware-ready. Keep the host experiment opt-in until then.
 
+</details>
 
 ## Data format
 Each sample pair contains two little-endian 16-bit words with 12-bit impedance and scatter. Nominal baseline is 512. Volume gain is 16 codes/fL. ADC rate is 5 MSPS per channel.

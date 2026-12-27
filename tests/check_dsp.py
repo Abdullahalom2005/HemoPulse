@@ -45,12 +45,14 @@ def verify_in_temp(target):
                      ('correct_plt','true_plt','missed','extra_triggers','extra_counts','lost')})
     for case in ('normal','mixed','clog','compound','burst','fault'):
         truth = generate(case,2,44,16)
-        rows = decode(subprocess.check_output([target,path]))
+        proc = subprocess.run([target,path],capture_output=True)
+        rows = decode(proc.stdout)
         summary = next(r for r in rows if r[0] in ('S','F'))
         if case=='fault':
-            assert summary[0]=='F' and summary[1]&2
+            assert proc.returncode==1 and summary[0]=='F' and summary[1]&2
+            assert not any(r[0] in ('S','H','P') for r in rows)
             continue
-        assert summary[0]=='S' and summary[3]==0
+        assert proc.returncode==0 and summary[0]=='S' and summary[3]==0
         events = [r for r in rows if r[0]=='E']
         assert len(events)==len(truth)
         assert all(abs(e[1]-t[0])<=16 for e,t in zip(events,truth))
@@ -64,7 +66,11 @@ def verify_in_temp(target):
         assert subprocess.run([target,path,'bad.ref'],capture_output=True).returncode==2
     for pair,mask in [((0,512),1),((512,4095),2),((65535,512),1)]:
         path.write_bytes(PAIR.pack(*pair))
-        assert decode(subprocess.check_output([target,path]))[0][:2]==['F',mask]
+        # Values above 12 bits are malformed input: main.c also sets INPUT_ERROR (16384).
+        bad = max(pair)>4095
+        proc = subprocess.run([target,path],capture_output=True)
+        assert proc.returncode==int(bad), (pair,proc.returncode)
+        assert decode(proc.stdout)[0][:2]==['F',mask|(16384 if bad else 0)]
 
 
 if __name__=='__main__':

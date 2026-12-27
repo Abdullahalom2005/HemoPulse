@@ -43,7 +43,10 @@ int main(int argc,char **argv){
     }
     if(ferror(f))fault|=INPUT_ERROR;
     fclose(f);
-    if(active)finish(1);
+    if(active){
+        fault|=INPUT_ERROR;
+        finish(1);
+    }
     summary(fault,0,0);
-    return 0;
+    return (fault&INPUT_ERROR)?1:0;
 }

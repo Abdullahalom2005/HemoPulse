@@ -97,6 +97,8 @@ def adaptive_replay(fast):
     opts = ['-D'+d for d in defines]
     units = ['firmware/main.c', *ADAPTIVE_UNITS]
     run('gcc', *BASE, *opts, *units, '-o', host)
+    if sys.platform != 'win32':
+        return
     run('gcc', *BASE, *opts, '-DHP_REPLAY_BATCH_ACK',
         '-DconfigTASK_NOTIFICATION_ARRAY_ENTRIES=2', *units, *RTOS, '-o', rtos)
     run('size', host, rtos)

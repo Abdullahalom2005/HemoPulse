@@ -108,9 +108,11 @@ def main():
             if WIN:
                 for name in ("dma_cadence","dma3c_integration","bench","stress_test","equivalence_test"):
                     test(name)
-                for mode,extra in [("standard",[]),("fast",["--fast"])]:
-                    build("replay_"+mode,"--adaptive-replay",*extra)
+            for mode,extra in [("standard",[]),("fast",["--fast"])]:
+                build("replay_"+mode,"--adaptive-replay",*extra)
+                if WIN:
                     test("dma3j","--long","--trials","3",*extra,tag="dma3j_"+mode)
+            test("adaptive_baseline")
             build("independent","--adaptive-independent")
             test("dma3x")
             test("dma3s")

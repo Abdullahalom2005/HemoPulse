@@ -6,10 +6,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from dsp_challenge import ROOT,decode,reference
 from generate import generate
+from uart_decoder import decode_frames
 
 def replay(mode,*args,expect_fault=False):
     proc=subprocess.run([ROOT/'build'/(mode+'.exe'),*args],stdout=subprocess.PIPE,timeout=45)
-    rows=decode(proc.stdout)
+    # The contract executable records events internally and emits only
+    # summary frames. run() checks its entire output against exact values.
+    rows=decode_frames(proc.stdout) if mode=='classifier_contract' else decode(proc.stdout)
     if expect_fault:
         assert proc.returncode in (0,1) and rows[-1][0]=='F' and rows[-1][1]&2
         assert not any(r[0] in ('S','P','H') for r in rows)

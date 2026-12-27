@@ -97,6 +97,8 @@ def main():
                              "check_dsp","verify_reconstruction"):
                     test(name)
                 step("reference_pair",*PY,"-c",PAIR_CHECK)
+            test("test_uart_completeness",tag="uart_unit")
+            test("test_uart_completeness","--firmware",tag="uart_firmware")
             test("dma_ownership")
             for exe in (["host","model","rtos"] if WIN else ["host","model"]):
                 for name in ("dma_boundaries","input_integrity"):

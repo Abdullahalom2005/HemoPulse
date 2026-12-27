@@ -1,7 +1,7 @@
-"""DMA-3H: private C host experiment, run from the member1 root.
-Uses dma3d_arm.py, dma3d_waveforms.py and dma_boundaries.py beside this file.
-No firmware changes. Register offsets are synthetic. A single virtual clock
-advances one sample pair per tick. Consumer costs are zero except explicit
+"""DMA-3H host register model. Run python -B tests/dma3h_mmio.py from root.
+Uses the current firmware and native three-slot overlap implementation.
+No Git history, target toolchain or board required. Register offsets are synthetic.
+The virtual clock advances one sample pair per tick. Consumer costs are zero except explicit
 holds. No scheduler, ISR latency, cache model or physical deadline claim.
 Only valid finite 12-bit input and idle EOF are in scope.
 """
@@ -10,7 +10,7 @@ sys.dont_write_bytecode=True
 import subprocess as sp
 import tempfile
 from pathlib import Path
-import dma3d_arm as arm
+from dma3j import stream
 import dma_boundaries as d
 
 C=r"""
@@ -60,9 +60,9 @@ static void selftest(void){
  latch(OVR);wr(IFCR,TC);assert(irq()==OVR);
  wr(IFCR,OVR);assert(!irq());
 }
-static Sample input[5000000],chunk[32];
+static Sample input[5000000];
 static unsigned n,clock_pair,index_in_half,delay,hold_read,cls_every,tx_every;
-static unsigned due,occupancy,collision,chunk_n,ns,ht,tc,tail,acks,handled;
+static unsigned due,occupancy,collision,ns,ht,tc,tail,acks,handled;
 static Sample *dst;
 static void reserve(void){
  unsigned i=produced&1u;
@@ -103,29 +103,11 @@ static void instrument(Sample x){
  if(collision)return;
  assert(ns<n && x.z==input[ns].z && x.s==input[ns].s);
  ns++;capture(x);
-#ifdef OVERLAP
- chunk[chunk_n++]=x;
- if(chunk_n==32 || ns==n){service_sync(chunk,chunk_n);chunk_n=0;}
-#endif
 }
-static void classify_pending(void){
- while(out!=READ(in)){
-   Pulse src=ring[out%HP_CAPACITY],parts[3];int k=0;
-#ifdef OVERLAP
-   if(src.s && !src.qc)k=overlap_split(&src,parts);
-#endif
-   if(!k)parts[k++]=src;
-   WRITE(out,out+1);
-   for(int i=0;i<k;i++){
-     Event e=decide(parts[i]);record_event(e);
-     if(put-READ(get)<HP_CAPACITY){tx[put%HP_CAPACITY]=e;WRITE(put,put+1);}
-     else txlost++;
-   }
- }
-}
-static void uart_pending(void){
- while(get!=READ(put)){emit(tx[get%HP_CAPACITY]);WRITE(get,get+1);}
-}
+/* Use the host task bodies for both paths. done remains zero while draining.
+   The harness checks DMA ownership before emitting the final summary. */
+static void classify_pending(void){Classify_Task(NULL);}
+static void uart_pending(void){Telemetry_Task(NULL);}
 static void irq_capture(void){
  assert(occupancy && irq() && !collision);
  DmaHalf *h=&halves[consumed%2];
@@ -150,6 +132,10 @@ int main(int argc,char **argv){
  if(direct){
    for(unsigned j=0;j<n;j++){
      instrument(input[j]);
+#ifdef OVERLAP
+     /* Direct control only. The DMA path synchronizes inside dma_consume. */
+     if((j+1)%32==0 || j+1==n)service_sync(input+j-j%32,j%32+1);
+#endif
      if(in!=out){classify_pending();uart_pending();}
    }
    clock_pair=n;
@@ -193,20 +179,20 @@ int main(int argc,char **argv){
 
 def build(tmp,adaptive):
     tmp.mkdir()
-    fw=Path("firmware")
+    fw=Path("firmware").resolve()
+    units="calibration classifier statistics anomaly ring_buffer dsp uart".split()
+    flags=[]
     if adaptive:
-        arm.stage(tmp)
-        units=arm.w.UNITS+["slot0","slot1","slot2","adapter"]
-        flags=["-DDSP_EXPERIMENT","-DAUTO_SYNC","-DSHARED_GUARD","-DOVERLAP"]
+        units+=["adaptive_dsp","overlap","channel_sync"]
+        flags=["-DHP_ADAPTIVE_REPLAY","-DDSP_EXPERIMENT","-DAUTO_SYNC",
+               "-DSHARED_GUARD","-DOVERLAP","-DWAVE_SLOTS=3"]
+        if adaptive=="fast":
+            flags.append("-DDSP_FAST")
     else:
-        units="acquisition calibration classifier statistics anomaly ring_buffer dsp uart".split()
-        for name in [x+".c" for x in units]+["acquisition.h","dsp.h","fixed_point.h"]:
-            (tmp/name).write_bytes((fw/name).read_bytes())
-        flags=[]
-    (tmp/"main.c").write_bytes((fw/"main.c").read_bytes())
+        units.append("acquisition")
     (tmp/"mmio.c").write_text(C,encoding="ascii")
-    sp.run(["gcc","-std=c11","-O2","-I.",*flags,"mmio.c",*[x+".c" for x in units],
-            "-o","mmio.exe"],cwd=tmp,check=True)
+    sp.run(["gcc","-std=c11","-O2","-I"+str(fw),*flags,"mmio.c",
+            *[fw/(x+".c") for x in units],"-o","mmio.exe"],cwd=tmp,check=True)
     return tmp/"mmio.exe"
 
 def check(ok,msg):
@@ -249,7 +235,7 @@ def run(tmp,adaptive):
         starts=tuple(range(start,n-31,gap)) if gap else ()
         b=bytearray(d.QUIET*n)
         if starts:
-            pulse=arm.w.stream(1,gap,0,pair)[:4*(30 if pair else 20)]
+            pulse=stream(1,gap,0,pair)[:4*(30 if pair else 20)]
             for t in starts:b[t*4:t*4+len(pulse)]=pulse
         data.write_bytes(b)
         rc,base,msg=call(1,0,0,1,1)
@@ -292,6 +278,6 @@ if __name__=="__main__":
     try:
         with tempfile.TemporaryDirectory(prefix="hp_mmio_") as folder:
             root=Path(folder)
-            total=run(root/"reference",False)+run(root/"adaptive",True)
+            total=run(root/"reference",False)+run(root/"adaptive",True)+run(root/"fast","fast")
             print(total,"checks passed. Deterministic register model only.")
     except (ValueError,OSError,sp.SubprocessError) as e:sys.exit(f"FAIL: {e}")

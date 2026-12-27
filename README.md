@@ -106,6 +106,60 @@ Instruction counts are emulated observations. Cycle estimates depend on processo
 
 The C++ model currently represents the reference acquisition pipeline. Adaptive model equivalence remains pending.
 
+## Block16 v5 experimental acquisition
+
+Block16 v5 is an isolated acquisition experiment for reducing
+per-sample processing cost at five million dual-channel sample
+pairs per second. The existing reference and adaptive firmware
+builds remain unchanged.
+
+The implementation processes 16-pair blocks, performs packed
+ARM DSP operations, adapts trigger thresholds to background
+noise, detects persistent baseline excursions and suppresses
+measurement summaries on recognized acquisition faults.
+
+### Verification evidence
+
+| Check | Result |
+|---|---|
+| Skip optimization equivalence | 509 identical UART, exit and half-trace comparisons |
+| Windows and Linux CSV comparison | 1,500 matching data rows including aggregates |
+| Uniform noise through +/-16 | 384/384 successful signal runs |
+| Uniform noise +/-20 | 24/24 rejected signal runs |
+| Gaussian noise sigma 6 | 24/24 successful signal runs |
+| Gaussian noise sigma 10 | 24/24 rejected signal runs |
+
+### Estimated Cortex-M7 processing demand
+
+ARM GCC 16.2.1, Unicorn 2.1.4, assumed 480 MHz and 1.5 cycles
+per instruction. The provisional limits are 70% average CPU
+demand and 51.2 microseconds per 256-pair DMA half.
+
+| Workload | Estimated CPU | Worst observed half estimate |
+|---|---:|---:|
+| 20k events/s, clean | 56.62% | 31.56 us |
+| 20k events/s, noise +/-16 | 57.39% | 33.37 us |
+| 20k events/s, baseline step and noise +/-16 | 59.39% | 45.28 us |
+| Continuous triggering | 156.74% | 80.38 us |
+
+These estimates include acquisition and classification.
+Physical DMA timing, RTOS scheduling, interrupts, telemetry,
+memory contention and target stack safety remain unverified.
+At 80 MHz, the estimated clean processing demand exceeds
+available CPU capacity.
+
+Remaining limitations include sustained overload, platelet
+feature bias, ambiguous long plateaus and event loss during
+withheld baseline-recovery runs. The experimental HIGH_NOISE
+flag requires production integration and team agreement.
+C++ model equivalence for Block16 remains pending.
+
+- [Implementation and reproduction guide](tests/block16/README.md)
+- [ARM GCC profiling results](tests/block16/profile_gcc.txt)
+- [Clang profiling results](tests/block16/profile.txt)
+- [Noise and classification comparison](tests/block16/comparison.txt)
+- [Skip equivalence evidence](tests/block16/parity.txt)
+
 ## Additional verification
 
 - python tests/bench.py mixed 2 44 16 runs a single scenario with noise, seed and gain. The full suite writes results/results.csv.

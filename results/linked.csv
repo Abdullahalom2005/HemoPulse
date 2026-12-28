@@ -1,0 +1,3 @@
+core,flash,data,zero_and_reserved,ram,slack,msp_included
+cortex-m4,14176,128,25232,25360,7408,2048
+cortex-m7,14160,128,25232,25360,7408,2048

@@ -20,7 +20,7 @@ def main():
     os.chdir(ROOT)
     build=ROOT/'build'
     build.mkdir(exist_ok=True)
-    run('gcc',*BASE,*OPTIONS,'tests/cost.c',*sources(RELEASE),'-o','build/cost.exe')
+    run('gcc',*BASE,*OPTIONS,'-DHP_RELEASE','tests/cost.c',*sources(RELEASE),'-o','build/cost.exe')
     with (build/'cost.csv').open('w',newline='') as f, TemporaryDirectory(dir=build) as tmp:
         w=csv.writer(f)
         w.writerow('case stage calls mean_ns p99_ns peak_ns stage2 windows mean2_ns p99_2_ns peak2_ns compute_pct events'.split())
@@ -45,7 +45,7 @@ def main():
             for unit in RELEASE:
                 obj=build/(core+'_'+unit+'.o')
                 run('arm-none-eabi-gcc',*BASE,*OPTIONS,'-mcpu='+core,'-mthumb','-mfloat-abi=soft',
-                    '-fstack-usage','-c',*sources([unit]),'-o',obj)
+                    '-DHP_RELEASE','-fstack-usage','-c',*sources([unit]),'-o',obj)
                 objects.append(obj)
                 for line in obj.with_suffix('.su').read_text().splitlines():
                     name,size,*_=line.split(chr(9))

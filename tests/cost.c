@@ -4,7 +4,7 @@
 #include "pipeline.h"
 #include "channel_sync.h"
 
-static long long freq, block[160000], event[20000];
+static long long freq, block[20000], event[20000];
 static long long now(void){
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
@@ -32,14 +32,17 @@ int main(int argc,char **argv){
     unsigned nb=0,ne=0,n,pairs=0;
     while((n=fread(x,sizeof(Sample),256,stdin))){
         pairs+=n;
+        assert(nb<20000);
+        long long begin=now();
         for(unsigned i=0;i<n;i+=32){
-            assert(nb<160000);
             unsigned len=n-i<32?n-i:32;
-            long long t=now();
-            for(unsigned j=0;j<len;j++)capture(x[i+j]);
+            for(unsigned j=0;j<len;j++){
+                if(x[i+j].z>4095 || x[i+j].s>4095)return 3;
+                capture(x[i+j]);
+            }
             service_sync(x+i,len);
-            block[nb++]=now()-t;
         }
+        block[nb++]=now()-begin;
         while(out!=in){
             assert(ne<20000);
             Event events[3];
@@ -50,7 +53,7 @@ int main(int argc,char **argv){
         }
     }
     assert(!active && !lost && !fault && !ferror(stdin));
-    long long ticks=report("capture_sync",block,nb);
+    long long ticks=report("dma_half",block,nb);
     ticks+=report("classify_window",event,ne);
     printf("%lld,%u\n",ticks*50000000000LL/freq/pairs,stats.total);
 }

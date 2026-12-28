@@ -50,10 +50,10 @@ int main(int argc,char **argv){
         replay.half(buffer.data(),n);
         if(n*sizeof(Sample)!=bytes){fault|=INPUT_ERROR;break;}
     }
-    if(active || stream.bad())fault|=INPUT_ERROR;
+    if(!replay.pairs || active || stream.bad())fault|=INPUT_ERROR;
     summary(fault,peak,lost);
     // Scenario costs, not measured cycles. Excludes UART and context switching.
     std::cerr<<"pairs "<<replay.pairs<<" blocks "<<replay.blocks<<" windows "<<replay.windows
              <<" budget_model "<<316*replay.pairs+1200ULL*stats.total<<"\n";
-    return lost || ((fault|stats.flags)&(INPUT_ERROR|CAPTURE_STALLED|NO_WAVE));
+    return lost || ((fault|stats.flags)&FATAL_FLAGS);
 }

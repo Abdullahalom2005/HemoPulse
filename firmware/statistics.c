@@ -40,7 +40,7 @@ void summary(int flags,unsigned depth,unsigned lost){
  if(lost)flags|=LOSS;
  // Missing waveform evidence is distinct from queue loss, but reporting
  // only the surviving cells would silently understate the run count.
- if(flags&(ZFAIL|SFAIL|LOSS|NO_WAVE|INPUT_ERROR|CAPTURE_STALLED)){frame("F,%u,%u,%u",flags,depth,lost);return;}
+ if(flags&FATAL_FLAGS){frame("F,%u,%u,%u",(unsigned)flags,depth,lost);return;}
  int m=b->sized[0]?b->sum[0]/b->sized[0]:0;
  int v=b->sized[1]?b->sum[1]/b->sized[1]:0;
  int64_t variance=m?b->sq/b->sized[0]*Q-(int64_t)m*m:0;
@@ -50,8 +50,10 @@ void summary(int flags,unsigned depth,unsigned lost){
  if(rd>15*Q)flags|=WIDE;
  unsigned pairs=b->pairs[0]+b->pairs[1];
  if(100ULL*pairs>LOSS_PERCENT*(uint64_t)b->total)flags|=DILUTE;
- frame("S,%u,%u,%u,%u,%u,%u,%u,%u,%d,%d,%d\n",flags,depth,lost,b->total,pairs,b->count[0],b->count[1],corrected(0),m,rd,v);
+ frame("S,%u,%u,%u,%u,%u,%u,%u,%u,%d,%d,%d\n",(unsigned)flags,depth,lost,b->total,pairs,b->count[0],b->count[1],corrected(0),m,rd,v);
  frame("P,%u\n",corrected(1));
  for(int k=0;k<2;k++)for(int i=0;i<256;i++)if(b->hist[k][i])frame("H,%d,%d,%u\n",k,i,b->hist[k][i]);
+#ifdef HP_RELEASE
+ frame("T,%u,%u",b->sized[0],b->sized[1]);
+#endif
 }
-

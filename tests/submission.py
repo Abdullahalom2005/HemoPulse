@@ -25,7 +25,7 @@ HIGH = PAIR.pack(1952,1448)
 def run(target):
     result = subprocess.run([BUILD/(target+'.exe'),ADC],capture_output=True,timeout=60)
     assert result.returncode in (0,1), (target,result.stderr)
-    rows = decode(result.stdout)
+    rows = decode(result.stdout,strict=target in ('replay','behavior','hemopulse'))
     trailer = next(r for r in rows if r[0] in ('F','S'))
     if trailer[0]=='F':
         assert not any(r[0] in ('S','P','H') for r in rows)
@@ -124,7 +124,7 @@ def check():
             assert actual==ref,(name,target,actual[2],ref[2])
         rc,rows,s=ref
         assert s[0]==('F' if fatal else 'S') and s[1]&mask==mask,(name,s)
-        if fatal and mask&(16384|4096):
+        if fatal:
             assert rc==1,(name,rc)
         events=[r for r in rows if r[0]=='E']
         assert all(0<=r[3]<=100 for r in events)
@@ -174,6 +174,9 @@ def check():
         events=compare(mode,stream(mode,1057)[0])
         if mode.endswith('blank'):
             assert not any(e[2] in (1,2,5) for e in events)
+    compare('empty',b'',16384,True)
+    compare('exact_eof',QUIET*256)
+    compare('invalid_after_event',QUIET*64+HIGH*20+QUIET*64+PAIR.pack(512,5000),16384,True)
     for n in (9,100,180):
         compare('eof_'+str(n),QUIET*110+HIGH*n,16384,True)
     for length in (1,2,3):
@@ -215,8 +218,8 @@ def check():
         if case=='compound':assert 'Clog' in msg and 'Dilution' in msg
     frames=Path('build/hemopulse.uart').read_bytes().splitlines(keepends=True)
     pos=next(i for i,f in enumerate(frames) if b',S,' in f)
-    for invalid in (b''.join(frames[:pos+1]),b''.join(frames[1:]),b'X'+b''.join(frames)):
-        try:decode(invalid)
+    for invalid in (b''.join(frames[:-1]),b''.join(frames[:pos+1]),b''.join(frames[1:]),b'X'+b''.join(frames)):
+        try:decode(invalid,strict=True)
         except ValueError:pass
         else:raise AssertionError('Corrupt UART accepted')
     save('acceptance','case events status flags depth lost exit',report)

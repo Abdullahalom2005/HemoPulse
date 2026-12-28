@@ -14,4 +14,7 @@
 #define INCLUDE_vTaskDelete 1
 
 #define configTIMER_TASK_STACK_DEPTH 128
-
+#ifdef ARM_IMAGE
+#define configKERNEL_INTERRUPT_PRIORITY 255
+#define configMAX_SYSCALL_INTERRUPT_PRIORITY 128
+#endif

@@ -47,6 +47,9 @@ shared,119,S,0,1,0,0
 severe,118,S,0,1,0,0
 shared_blank,0,S,0,0,0,0
 severe_blank,1,S,8192,1,0,0
+empty,0,F,16384,0,0,1
+exact_eof,0,S,0,0,0,0
+invalid_after_event,1,F,16384,1,0,1
 eof_9,0,F,16384,0,0,1
 eof_100,0,F,16384,0,0,1
 eof_180,0,F,57344,0,0,1
@@ -55,7 +58,7 @@ short_2,0,F,16384,0,0,1
 short_3,0,F,16384,0,0,1
 invalid_adc,0,F,16384,0,0,1
 slots,4,F,12288,4,0,1
-saturation,0,F,2,0,0,0
+saturation,0,F,2,0,0,1
 bubble_proxy,168,S,16,1,0,0
 mixed_81733,119,S,0,1,0,0
 mixed_91381,117,S,0,1,0,0

@@ -1,4 +1,4 @@
-"""HemoPulse build entry point. The default remains the reference pipeline."""
+"""HemoPulse build entry point. Build the PS01 submission by default."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -63,7 +63,7 @@ OPTIONS = ['-D'+key for key in 'DSP_EXPERIMENT AUTO_SYNC SHARED_GUARD OVERLAP DS
 
 
 def submission():
-    units, flags = RELEASE, OPTIONS
+    units, flags = RELEASE, OPTIONS + ["-DHP_RELEASE"]
     objects = []
     for name in units:
         obj = f'build/release_{name}.o'
@@ -72,10 +72,12 @@ def submission():
         objects.append(obj)
     run('gcc', *BASE, *flags, '-DBATCH_REPLAY', 'tests/dsp_replay.c', *objects,
         '-o','build/replay.exe')
-    run('gcc', *BASE, *flags, 'firmware/main.c', *objects, *RTOS, '-o','build/hemopulse.exe')
+    run('gcc', *BASE, *flags, 'firmware/submission.c', *objects, *RTOS, '-o','build/hemopulse.exe')
     run('g++','-static','-O2','-std=c++11','-Ifirmware',*flags,'model/adaptive.cpp',
         *objects,'-o','build/behavior.exe')
     run('size','build/hemopulse.exe')
+    run('gcc',*BASE,'tests/dma_contract.c','-o','build/dma_contract.exe')
+    run('build/dma_contract.exe')
 
 
 def diagnostics():
@@ -99,13 +101,22 @@ def diagnostics():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('target', nargs='?', default='reference',
-                        choices=['check','demo','cost','submission','reference','integrated','fast','dsp','research','verify'])
+    parser.add_argument('target', nargs='?', default='submission',
+                        choices=['judge','package','check','demo','cost','submission','reference','integrated','fast','dsp','research','verify'])
     target = parser.parse_args().target
+    if not __debug__:raise SystemExit('Use python without -O for verification')
     for directory in ('build','results'):
         (ROOT/directory).mkdir(exist_ok=True)
+    if target=='package':
+        run(sys.executable,'tests/package.py')
+    if target=='judge':
+        run(sys.executable,'build.py','check')
+        run(sys.executable,'simulation/train_classifier.py')
+        run(sys.executable,'build.py','cost')
+        run(sys.executable,'tests/budget.py')
     if target=='cost':
         run(sys.executable,'tests/cost.py')
+        run(sys.executable,'tests/linked.py')
     if target=='demo':
         submission()
         run(sys.executable,'dashboard/dashboard.py','--pipeline','hemopulse')

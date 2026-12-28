@@ -19,7 +19,13 @@ static int replay_main(int argc,char **argv){
     unsigned pending=0;
 #endif
     size_t bytes;
+#ifdef HP_RELEASE
+    int empty=1;
+#endif
     while((bytes=fread(buf,1,sizeof buf,f))){
+#ifdef HP_RELEASE
+        empty=0;
+#endif
         if(bytes%sizeof(Sample))fault|=INPUT_ERROR;
         unsigned n=bytes/sizeof(Sample),i=0;
         while(i<n){
@@ -42,7 +48,7 @@ static int replay_main(int argc,char **argv){
         if(!bytes)break;
     }
     consume(); // drain completed pulses in the final partial block
-    int error=ferror(f);
+    int read_failed=ferror(f),error=read_failed;
     fclose(f);
     if(active){
 #ifdef OVERLAP
@@ -56,7 +62,11 @@ static int replay_main(int argc,char **argv){
         consume();
 #endif
     }
-    if(error)fault|=INPUT_ERROR;
+#ifdef HP_RELEASE
+    if(empty)fault|=INPUT_ERROR;
+    if((fault|stats.flags)&FATAL_FLAGS)error=1;
+#endif
+    if(read_failed)fault|=INPUT_ERROR;
     summary(fault,peak,lost);
     return error || lost || ((fault|stats.flags)&(CAPTURE_STALLED|INPUT_ERROR|NO_WAVE));
 }

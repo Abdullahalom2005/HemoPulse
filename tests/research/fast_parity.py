@@ -2,6 +2,8 @@
 import csv
 import subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from tempfile import TemporaryDirectory
 import common_steps
 import dsp_challenge as dsp

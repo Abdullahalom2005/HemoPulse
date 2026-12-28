@@ -1,0 +1,4 @@
+case,stage,calls,mean_ns,p99_ns,peak_ns,stage2,windows,mean2_ns,p99_2_ns,peak2_ns,compute_pct,events
+steady,capture_sync,156250,2226,5200,274900,classify_window,10000,511,1000,26700,35.29,10000
+burst,capture_sync,15625,2210,5200,60100,classify_window,2000,457,1000,3300,35.44,2000
+triple,capture_sync,11250,2463,5000,25100,classify_window,1000,2429,4200,5800,41.86,2856

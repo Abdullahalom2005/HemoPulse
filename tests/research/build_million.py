@@ -2,7 +2,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-root = Path(__file__).resolve().parents[1]
+root = Path(__file__).resolve().parents[2]
 build = root/'build'
 subprocess.run([sys.executable, 'tests/build_reconstruction.py'], cwd=root, check=True)
 modules = 'adaptive_dsp overlap channel_sync reconstruction dsp calibration classifier statistics anomaly uart'.split()

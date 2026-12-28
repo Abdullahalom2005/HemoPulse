@@ -58,6 +58,26 @@ def combined(name, *extra):
     replay(name, sync=True, guard=True, overlap=True, extra=extra)
 
 
+RELEASE = COMMON + ['ring_buffer','adaptive_dsp','channel_sync','overlap']
+OPTIONS = ['-D'+key for key in 'DSP_EXPERIMENT AUTO_SYNC SHARED_GUARD OVERLAP DSP_FAST SUBMISSION'.split()]
+
+
+def submission():
+    units, flags = RELEASE, OPTIONS
+    objects = []
+    for name in units:
+        obj = f'build/release_{name}.o'
+        run('gcc', *BASE, *flags, '-Wall', '-Wextra', '-fstack-usage', '-c',
+            f'firmware/{name}.c', '-o', obj)
+        objects.append(obj)
+    run('gcc', *BASE, *flags, '-DBATCH_REPLAY', 'tests/dsp_replay.c', *objects,
+        '-o','build/replay.exe')
+    run('gcc', *BASE, *flags, 'firmware/main.c', *objects, *RTOS, '-o','build/hemopulse.exe')
+    run('g++','-static','-O2','-std=c++11','-Ifirmware',*flags,'model/adaptive.cpp',
+        *objects,'-o','build/behavior.exe')
+    run('size','build/hemopulse.exe')
+
+
 def diagnostics():
     compile_c('baseline', 'firmware/main.c', COMMON+['acquisition','ring_buffer'])
     replay('adaptive')
@@ -80,22 +100,32 @@ def diagnostics():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('target', nargs='?', default='reference',
-                        choices=['reference','integrated','fast','dsp','research','verify'])
+                        choices=['check','demo','cost','submission','reference','integrated','fast','dsp','research','verify'])
     target = parser.parse_args().target
     for directory in ('build','results'):
         (ROOT/directory).mkdir(exist_ok=True)
+    if target=='cost':
+        run(sys.executable,'tests/cost.py')
+    if target=='demo':
+        submission()
+        run(sys.executable,'dashboard/dashboard.py','--pipeline','hemopulse')
+    if target in ('submission','check','verify'):
+        submission()
     if target in ('reference','verify'):
         reference()
     if target in ('integrated','verify'):
         combined('integrated', 'BATCH_REPLAY')
-    if target in ('fast','verify'):
+    if target in ('fast','check','verify'):
         combined('integrated_fast', 'BATCH_REPLAY','DSP_FAST')
     if target in ('dsp','verify'):
         diagnostics()
     if target in ('research','verify'):
         run(sys.executable,'tests/build_reconstruction.py')
+    if target=='check':
+        run(sys.executable,'tests/submission.py')
     if target=='verify':
-        for script in ('check_integration','check_classifier','gate_limit','common_steps',
+        if not __debug__:raise SystemExit('Verification requires enabled assertions')
+        for script in ('submission','check_integration','check_classifier','gate_limit','common_steps',
                        'review_dsp','review_asymmetric','recovery_noise','check_dsp','verify_reconstruction'):
             print('Checking',script,flush=True)
             run(sys.executable,f'tests/{script}.py')

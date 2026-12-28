@@ -1,6 +1,8 @@
 """Plot generated lag versus causal C estimates, using Pillow and Windows Arial."""
 from tempfile import TemporaryDirectory
 from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import subprocess
 from PIL import Image,ImageDraw,ImageFont
 from sync_challenge import ROOT,stream,delay

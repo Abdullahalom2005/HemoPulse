@@ -1,6 +1,8 @@
 """Render measured overlap replays. Requires Pillow and Arial."""
 import subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from tempfile import TemporaryDirectory
 from PIL import Image,ImageDraw,ImageFont
 from overlap_challenge import ROOT,generate,decode,PAIR,GAP

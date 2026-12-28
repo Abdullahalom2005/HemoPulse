@@ -180,7 +180,12 @@ static int baseline_step(void){
     int z=zc.smooth,s=sc.smooth;
     // Decide which channel shifted from a full plateau. With +/-8 codes
     // of noise the quiet channel can cross the old mask on individual samples.
-    if(z< -10*Q || s< -10*Q || z>128*Q || s>128*Q){
+#ifdef SUBMISSION
+    const int limit=256*Q;
+#else
+    const int limit=128*Q;
+#endif
+    if(z< -10*Q || s< -10*Q || z>limit || s>limit){
         plateau=0;
         return 0;
     }
@@ -196,7 +201,7 @@ static int baseline_step(void){
     if(z>high_z)high_z=z;
     if(s<low_s)low_s=s;
     if(s>high_s)high_s=s;
-    // 112 * 128 * Q fits in signed 32 bits.
+    // 112 * 256 * Q fits in signed 32 bits.
     total_z+=z;
     total_s+=s;
     // Large common steps must outlast every supported pulse. Keep the

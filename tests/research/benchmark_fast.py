@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-root=Path(__file__).resolve().parents[1]
+root=Path(__file__).resolve().parents[2]
 build=root/'build'
 build.mkdir(exist_ok=True)
 if not (build/'templates.h').exists():

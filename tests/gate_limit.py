@@ -21,6 +21,10 @@ def check():
                 rows=decode(proc.stdout)
                 events=[r for r in rows if r[0]=='E']
                 trailer=next(r for r in rows if r[0] in ('S','F'))
+                if not tail:
+                    assert trailer[0]=='F' and trailer[1]&16384 and proc.returncode==1
+                    assert not any(r[0] in ('S','P','H') for r in rows)
+                    continue
                 event=events[70]
                 if mode=='adaptive':print(width,gap,tail,event[2],event[7]/65536,trailer[:7])
                 if width>=157 or not tail:

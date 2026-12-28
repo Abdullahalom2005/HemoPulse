@@ -1,8 +1,9 @@
 """Compare complete UART and SQI output against a saved pre-change host build."""
 from pathlib import Path
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from tempfile import TemporaryDirectory
 import subprocess
-import sys
 from verify_reconstruction import ROOT, CASES, SEEDS, generate, mismatch, atypical, stream
 
 def inputs():

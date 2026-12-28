@@ -64,10 +64,14 @@ def verify_in_temp(target):
     for bad in ('0 1 2 3 4 5','80 0 1 2 3 4','80 1 2 3 4 5','80 1200'):
         Path('bad.ref').write_text(bad)
         assert subprocess.run([target,path,'bad.ref'],capture_output=True).returncode==2
-    for pair,mask in [((0,512),1),((512,4095),2),((65535,512),1)]:
+    for pair,mask in [((0,512),1),((512,4095),2)]:
         path.write_bytes(PAIR.pack(*pair))
         assert decode(subprocess.check_output([target,path]))[0][:2]==['F',mask]
 
+
+    path.write_bytes(PAIR.pack(65535,512))
+    proc=subprocess.run([target,path],capture_output=True)
+    assert proc.returncode==1 and decode(proc.stdout)==[['F',16384,0,0]]
 
 if __name__=='__main__':
     check()

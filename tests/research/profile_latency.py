@@ -1,10 +1,10 @@
-"""Windows only. Run tests/build_million.py first to generate templates.h."""
+"""Windows only. Run tests/research/build_million.py first to generate templates.h."""
 import csv
 from pathlib import Path
 import statistics
 import subprocess
 
-root=Path(__file__).resolve().parents[1]
+root=Path(__file__).resolve().parents[2]
 build=root/'build'
 flags=['gcc','-std=c11','-O2','-Wall','-Wextra','-I../firmware','-I.']
 common='anomaly dsp calibration classifier statistics uart'.split()

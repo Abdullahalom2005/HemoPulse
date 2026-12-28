@@ -1,0 +1,8 @@
+case,blocks,selected,starts,retained,rebases
+shared,2658,2655,120,120,0
+severe,2658,2655,120,120,2
+fixed,2658,1659,120,120,0
+drifting,2658,1626,120,120,0
+step_12,6250,859,200,200,1
+step_70,6250,860,200,200,1
+step_200,6250,860,200,200,1

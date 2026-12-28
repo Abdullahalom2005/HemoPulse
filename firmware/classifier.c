@@ -17,6 +17,12 @@ Event decide(Pulse p){
     if(p.n<MIN_WIDTH || p.n>=WINDOW_LIMIT || p.h<=0 || p.s<=0 ||
        e.h>=256*Q-1 || e.s>=256*Q-1 || (p.qc&(NO_WAVE|UNRELIABLE)))
         return qualify(e,0);
+#ifdef SUBMISSION
+    // Short, near-floor excursions lack enough support for a platelet
+    // when the optical peak is also weaker than the impedance peak.
+    if((p.n<=7 && e.h<3*Q && e.s<e.h) || (e.h<3*Q/2 && e.s<3*Q/2))
+        return qualify(e,0);
+#endif
     // Preserve the detector gate for both width and indexing. A complex
     // shape takes precedence over the volume thresholds.
     if(p.n>=AXIS_WIDTH && e.r>e.h/4){

@@ -59,7 +59,15 @@ def check():
     for case,truth,fatal in cases(path):
         ref,_,_=replay('overlap',path)
         rows,s,rc=replay('integrated',path)
-        assert normalized(rows)==normalized(ref),(case,rows[-1],ref[-1])
+        if case in ('fault','step_200'):
+            # Research replay alone can retain the unfinished diagnostic.
+            assert ref[-1][0]==s[0]=='F' and s[1]&16384 and rc==1
+            if len(ref)==len(rows)+1:
+                assert ref[-2][0]=='E' and ref[-2][2:4]==[0,0]
+                ref.pop(-2)
+            assert normalized(rows)==normalized(ref)
+        else:
+            assert normalized(rows)==normalized(ref),(case,rows[-1],ref[-1])
         assert (rows,s,rc)==replay('integrated_fast',path),case
         assert s[0]==('F' if fatal else 'S') and s[1]&fatal==fatal,case
         events=[r for r in rows if r[0]=='E']

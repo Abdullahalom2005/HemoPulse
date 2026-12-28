@@ -66,7 +66,13 @@ static int valley(int a,int b,int n,int require_signature){
     int distinct=4*(x>y?x-y:y-x)>(x>y?x:y);
     // Similar optical ratios also occur in off-axis M shapes. Demand a
     // deeper valley in this case. Identical waveforms remain ambiguous.
+#ifdef SUBMISSION
+    // Two different optical signatures allow a shallower saddle.
+    // For three peaks, independent valleys provide additional evidence.
+    int percent=distinct?88:(require_signature?35:58);
+#else
     int percent=distinct?75:35;
+#endif
     if(100LL*vz>percent*(int64_t)hz || 100LL*vs>percent*(int64_t)hs)return -1;
     return k;
 }

@@ -23,16 +23,23 @@ static int replay_main(int argc,char **argv){
         if(bytes%sizeof(Sample))fault|=INPUT_ERROR;
         unsigned n=bytes/sizeof(Sample),i=0;
         while(i<n){
+            if(buf[i].z>4095 || buf[i].s>4095){
+                n=i;
+                bytes=0;
+                fault|=INPUT_ERROR;
+                break;
+            }
             capture(buf[i++]);
 #ifndef BATCH_REPLAY
             if(in!=out)consume();
 #endif
         }
-        service_sync(buf,n);
+        if(n)service_sync(buf,n);
 #ifdef BATCH_REPLAY
         pending+=n;
         if(pending==256){consume();pending=0;}
 #endif
+        if(!bytes)break;
     }
     consume(); // drain completed pulses in the final partial block
     int error=ferror(f);
@@ -41,13 +48,13 @@ static int replay_main(int argc,char **argv){
 #ifdef OVERLAP
         overlap_cancel();
 #endif
-#ifdef BATCH_REPLAY
-        // A missing falling edge makes the final measurement incomplete.
-        if(!(p.qc&CAPTURE_STALLED))fault|=INPUT_ERROR;
+        fault|=INPUT_ERROR;
+#ifndef BATCH_REPLAY
+        // Keep diagnostics for research without accepting incomplete events.
         p.qc|=UNRELIABLE;
-#endif
         publish();
         consume();
+#endif
     }
     if(error)fault|=INPUT_ERROR;
     summary(fault,peak,lost);

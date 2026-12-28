@@ -1,0 +1,3 @@
+core,text,data,bss,max_frame,function
+cortex-m4,7443,116,9132,568,estimate
+cortex-m7,7507,116,9132,568,estimate

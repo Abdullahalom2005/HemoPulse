@@ -4,6 +4,7 @@ extern "C" {
 #include "acquisition.h"
 #include "channel_sync.h"
 #include "overlap.h"
+#include "replay_setup.h"
 }
 #include <algorithm>
 #include <array>
@@ -38,7 +39,7 @@ struct Replay {
 };
 
 int main(int argc,char **argv){
-    if(argc!=2)return 2;
+    if(setup_replay(argc,argv))return 2;
     std::ifstream stream(argv[1],std::ios::binary);
     if(!stream)return 2;
     Replay replay;

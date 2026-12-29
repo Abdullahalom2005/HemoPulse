@@ -17,7 +17,11 @@ static Channel sc = {.base=512*Q, .noise=3*Q, .prev=512, .older=512};
 #ifdef RECONSTRUCT
 int window_noise(void){return zc.noise>sc.noise?zc.noise:sc.noise;}
 #endif
-static unsigned tick, confirm;
+static unsigned tick, confirm, wrapped;
+// Timestamps stay modulo 2^32. Only the true beginning has empty history.
+static unsigned backdate(unsigned t,unsigned delay){
+    return wrapped || t>=delay ? t-delay : 0;
+}
 static int shape_peak;
 static unsigned lag;
 static uint16_t history[16];
@@ -44,7 +48,7 @@ static void track_shared(Sample x){
 
 // Configure a known optical delay before the first pair. Ten samples = 2 us.
 int align_optical(unsigned samples){
-    if(tick || samples>10)return 0;
+    if(tick || wrapped || samples>10)return 0;
     lag=samples;
     manual=1;
     return 1;
@@ -73,7 +77,8 @@ static inline __attribute__((always_inline))
 static
 #endif
 void filter(Channel *c, int raw, unsigned bit){
-    if(raw!=c->prev)c->unchanged=0;
+    // The initial 512 is a filter seed, not a physical ADC transition.
+    if(raw!=c->prev || (!tick && !wrapped))c->unchanged=0;
     else if(c->unchanged<5000)c->unchanged++;
     if(c->unchanged>=5000)fault|=bit;
 
@@ -112,7 +117,7 @@ static void accumulate(Pulse *q){
     if(q->n>=WINDOW_LIMIT){
         // Count samples beyond storage independently of alignment delay.
         // Once 160 samples have accumulated the blind interval is permanent.
-        if(overrun<64 && ++overrun==64)fault|=CAPTURE_STALLED|UNRELIABLE;
+        if(overrun<160-WINDOW_LIMIT && ++overrun==160-WINDOW_LIMIT)fault|=CAPTURE_STALLED|UNRELIABLE;
         return;
     }
 #ifdef DSP_FAST
@@ -150,8 +155,8 @@ static void impedance_only(void){
         return;
     }
     if(zc.smooth>=zc.threshold && !wait_s){
-        if(!orphan.n)orphan=(Pulse){.start=tick>=lag+2?tick-lag-2:0};
-        if(orphan.n<96){
+        if(!orphan.n)orphan=(Pulse){.start=backdate(tick,lag+2)};
+        if(orphan.n<WINDOW_LIMIT){
 #ifdef DSP_FAST
             limit_peak(&zc);
 #endif
@@ -160,7 +165,7 @@ static void impedance_only(void){
             if(zc.peak_sample>0)orphan.sum+=zc.peak_sample;
         }
     }else if(orphan.n && ++wait_s>10){
-        if(orphan.n>=4 && orphan.n<96 && orphan.h>=16*Q &&
+        if(orphan.n>=4 && orphan.n<WINDOW_LIMIT && orphan.h>=16*Q &&
            orphan.h>=5*zc.noise){
             if(++missing>=3)fault|=SFAIL;
             p=orphan;
@@ -204,10 +209,14 @@ static int baseline_step(void){
     // 112 * 256 * Q fits in signed 32 bits.
     total_z+=z;
     total_s+=s;
-    // Large common steps must outlast every supported pulse. Keep the
-    // shorter confirmation interval for the existing small-step recovery.
+    // A shared plateau can still be a weak flat pulse. Give the falling
+    // edge priority through the supported window. A quiet opposite channel
+    // still permits the short asymmetric recovery path.
     plateau++;
     if(plateau!=40 && plateau!=112)return 0;
+#ifdef HP_RELEASE
+    if(plateau==40 && total_z>=40*5*Q && total_s>=40*5*Q)return 0;
+#endif
     if(plateau==40 && (total_z>40*64*Q || total_s>40*64*Q))return 0;
     level_z=total_z/(int)plateau;
     level_s=total_s/(int)plateau;
@@ -255,7 +264,7 @@ void capture(Sample x){
 #endif
         history[tick&15]=x.z;
     if(lag){
-        x.z=tick<lag ? 512 : history[(tick-lag)&15];
+        x.z=!wrapped && tick<lag ? 512 : history[(tick-lag)&15];
     }
     filter(&zc,x.z,ZFAIL);
     filter(&sc,x.s,SFAIL);
@@ -274,14 +283,14 @@ void capture(Sample x){
         }else if(baseline_step()){
             // For a single offset the other channel confirms the pulse end.
             // Without that evidence report a truncated window near the peak.
-            if(shifted!=3 && before_step.n>=4 && before_step.n<96 &&
+            if(shifted!=3 && before_step.n>=4 && before_step.n<WINDOW_LIMIT &&
                before_step.h-level_z>=16*Q && before_step.s-level_s>=12*Q){
                 p=before_step;
                 p.qc|=RECOVERED;
                 finish_window();
             }else if(p.h-level_z>=16*Q && p.s-level_s>=12*Q){
-                p.start=peak_tick>=lag+1?peak_tick-lag-1:0;
-                p.n=96;
+                p.start=backdate(peak_tick,lag+1);
+                p.n=WINDOW_LIMIT;
                 p.qc=RECOVERED|UNRELIABLE;
                 finish_window();
             }
@@ -294,7 +303,7 @@ void capture(Sample x){
         }
     }else if(zc.smooth>=zc.threshold && sc.smooth>=sc.threshold){
         orphan.n=wait_s=0;
-        if(!confirm)pending=(Pulse){.start=tick>=lag+2 ? tick-lag-2 : 0};
+        if(!confirm)pending=(Pulse){.start=backdate(tick,lag+2)};
         accumulate(&pending);
         if(++confirm==2){
             plateau=missing=0;
@@ -315,5 +324,5 @@ void capture(Sample x){
     fprintf(stderr,"%u,%d,%d,%d,%d,%d,%d,%d\n",tick,zc.base,sc.base,
             zc.smooth,sc.smooth,zc.threshold,sc.threshold,active);
 #endif
-    tick++;
+    if(++tick==0)wrapped=1;
 }

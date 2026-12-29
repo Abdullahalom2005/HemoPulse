@@ -1,0 +1,7 @@
+case,dma_misses,slots_required,tx_required,max_completion_ns,outstanding
+steady,12,5,5,406000,0
+burst,3,4,4,187500,0
+short,3,4,4,187500,0
+blocked,3,14,14,640800,0
+tx,3,4,164,187500,0
+triple,0,1,3,51200,0

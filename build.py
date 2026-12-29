@@ -63,7 +63,7 @@ OPTIONS = ['-D'+key for key in 'DSP_EXPERIMENT AUTO_SYNC SHARED_GUARD OVERLAP DS
 
 
 def submission():
-    units, flags = RELEASE, OPTIONS + ["-DHP_RELEASE"]
+    units, flags = RELEASE, OPTIONS + ["-DHP_RELEASE","-O3"]
     objects = []
     for name in units:
         obj = f'build/release_{name}.o'
@@ -78,6 +78,9 @@ def submission():
     run('size','build/hemopulse.exe')
     run('gcc',*BASE,'tests/dma_contract.c','-o','build/dma_contract.exe')
     run('build/dma_contract.exe')
+    run('gcc',*BASE,*flags,'tests/wrap.c',*[o for o in objects if not o.endswith('_adaptive_dsp.o')],
+        '-o','build/wrap.exe')
+    run('build/wrap.exe')
 
 
 def diagnostics():
@@ -132,6 +135,8 @@ def main():
         diagnostics()
     if target in ('research','verify'):
         run(sys.executable,'tests/build_reconstruction.py')
+    if target in ('check','verify'):
+        run(sys.executable,'tests/review.py')
     if target=='check':
         run(sys.executable,'tests/submission.py')
     if target=='verify':

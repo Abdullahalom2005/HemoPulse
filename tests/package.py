@@ -14,7 +14,7 @@ files.extend((root/'documentation').glob('*.pdf'))
 files.append(root/'documentation/dsp-signal.png')
 files.extend(root/'results'/name for name in (
     'acceptance.csv accuracy.csv arm.csv blocks.csv confidence.csv cost.csv fixed_error.csv '
-    'gain.csv linked.csv separation.csv thresholds.json').split())
+    'gain.csv cost_streamed.csv pacing_streamed.csv cost_unbound.csv pacing_unbound.csv linked.csv pacing.csv review.csv separation.csv thresholds.json').split())
 dest=root/'build/HemoPulse-PS01.zip'
 with ZipFile(dest,'w',ZIP_DEFLATED) as z:
     for p in sorted(files):

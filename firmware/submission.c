@@ -3,6 +3,9 @@
 #include "pipeline.h"
 #include "channel_sync.h"
 #include "dma.h"
+#ifndef ARM_IMAGE
+#include "replay_setup.h"
+#endif
 #include "FreeRTOS.h"
 #include "task.h"
 
@@ -122,7 +125,7 @@ static void Telemetry_Task(void *arg){
 int main(void){
 #else
 int main(int argc,char **argv){
-    if(argc!=2 || !freopen(argv[1],"rb",stdin))return 2;
+    if(setup_replay(argc,argv) || !freopen(argv[1],"rb",stdin))return 2;
 #endif
     TaskHandle_t clock_task=xTaskCreateStatic(Clock_Task,"Clock",384,NULL,1,stacks[0],control);
     telemetry=xTaskCreateStatic(Telemetry_Task,"UART",384,NULL,2,stacks[1],control+1);

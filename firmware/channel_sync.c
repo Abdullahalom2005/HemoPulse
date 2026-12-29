@@ -4,7 +4,7 @@
 
 enum { WINDOW=64, PRE=8, MAX_LAG=10 };
 static Sample pairs[WINDOW];
-static unsigned written, remaining, observations, latest;
+static unsigned written, remaining, observations, latest, primed;
 static int base_z,base_s;
 
 // Compare both shapes after rescaling by peak height. Use the median of
@@ -46,10 +46,10 @@ static void estimate(void){
 
 static void sync_step(Sample x,int bz,int bs){
     pairs[written&63]=x;
-    written++;
+    if(++written>PRE)primed=1;
     if(remaining){
         if(--remaining==0)estimate();
-    }else if(written>PRE && (int)x.z-bz>180){
+    }else if(primed && (int)x.z-bz>180){
         base_z=bz;
         base_s=bs;
         remaining=WINDOW-PRE-1;

@@ -52,7 +52,8 @@ if __name__=='__main__':
                 label=['Unknown','RBC','Platelet','Pair','Off-axis','Giant platelet','Fragment'][e[2]]
                 detail.set(f'Lowest score   {label}   {e[3]}/100   Sample {e[1]}   '
                            f'Height {e[4]/65536:.2f} fL   Scatter {e[5]/65536:.2f}   '
-                           f'Area {e[6]/65536:.2f} fL us   Width {e[7]/65536:.2f} us')
+                           f'Area {e[6]/65536:.2f} fL us   Width {e[7]/65536:.2f} us'
+                           + (f'   QC {flags(e[9])}' if len(e)>9 else ''))
         except (ValueError,OSError,subprocess.SubprocessError) as error:
             detail.set('')
             status.set(str(error))

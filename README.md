@@ -24,7 +24,7 @@ The first command builds the release and compares all three pipelines. In the da
 | `python build.py package` | Produce build/HemoPulse-PS01.zip with source, tests, vendor licenses, reports and reviewed results |
 | `python build.py reference` | Build the original lightweight reference |
 
-After building, pass the same binary file to `build/hemopulse.exe input.bin`, `build/replay.exe input.bin` and `build/behavior.exe input.bin`. The C replay also accepts a calibration file with reference volume and five peak codes, for example `80 1278 1279 1280 1281 1282`. Its optional final parameter fixes scatter lag at 0–10 samples. Equivalence tests use nominal gain and automatic alignment.
+After building, pass the same binary file to `build/hemopulse.exe input.bin`, `build/replay.exe input.bin` and `build/behavior.exe input.bin`. All three host programs accept a calibration file with reference volume and five peak codes, for example `80 1278 1279 1280 1281 1282`. Its optional final parameter fixes scatter lag at 0–10 samples. The demo uses nominal gain and automatic alignment. The gain sweep compares all three hosts with and without calibration from 12 to 20 codes/fL.
 
 ## Recorded evidence
 
@@ -32,17 +32,21 @@ The submission uses the **adaptive detector on the permitted Windows host simula
 
 | Check | Observed result |
 |---|---|
-| [Equivalence](results/acceptance.csv) | 92 matching C, C++ and FreeRTOS replays including malformed input, faults and end-of-file handling |
+| [Equivalence](results/acceptance.csv) | 93 matching C, C++ and FreeRTOS replays including malformed input, faults and end-of-file handling |
 | [Accuracy](results/accuracy.csv) | 6,480/6,480 labels across nine synthetic cases at three noise levels. Mixed case 720/720 against 207/720 with the two-class threshold |
 | Throughput | 10,000/10,000 in one simulated second and 2,000/2,000 in a 100 ms burst. Zero queue loss, peak depths 1 and 2 |
-| [Processing](results/cost.csv) | Peak classification 10.7 us per window. Peak acquisition 43.6 us per 256 pairs. Compute load 12.57–13.87% |
-| [Linked images](results/linked.csv) | 25,360 bytes SRAM including stacks and buffers. M4 flash 14,176 bytes and M7 flash 14,160 bytes |
+| [Processing](results/cost.csv) | Peak classification 6.4 us per window. Peak acquisition 47.5 us per 256 pairs. Compute load 13.83–14.80% |
+| [Linked images](results/linked.csv) | 28,464 bytes SRAM including stacks and buffers. M4 flash 14,468 bytes and M7 flash 14,500 bytes |
 | [Quantisation](results/thresholds.json) | Zero percentage points lost across 1,545 validation examples for the overlap-zone scatter thresholds |
 | [Coincidence](results/separation.csv) | Exact mixed groups improved from 144 to 171 of 180. Triples improved from 141 to 172. Platelet pairs reached 50/180 and fully hidden pairs 0/180 |
 
-Windows QueryPerformanceCounter timed the release kernels using GCC 6.3.0 -O2 on an AMD Ryzen 7 7435HS (reported 3,094 MHz). Classification includes separation, decisions and statistics. Compute load divides summed kernel time by simulated stream duration. These measurements exclude file access, RTOS scheduling, UART and dashboard work. Host preemption can change peaks. A new overrun fails the judge command. Generated evidence goes to build/ and leaves the reviewed results intact.
+The [70 review cases](results/review.csv) compare C, C++ and FreeRTOS. A dual-channel plateau now gets 112 stable samples before rebasing. At +32/+37 codes, the 42-sample pulse and a follower after a 40-pair gap were both classified as platelets at all 256 DMA offsets. Another 128 noisy pulses passed. A common plateau lasting beyond the recovery interval can still resemble a baseline shift. A long flat weak pulse can hide multiple cells. At 5 MSPS timestamps wrap every 859 seconds. tests/wrap.c checks compensated start times across the boundary.
 
-The simulated clock advances at idle priority. Only tested streams have zero-loss evidence. Three occupied waveform slots can cause an earlier failure than the 128-entry ring. The system withholds totals on waveform loss. The ARM linker checks include static FreeRTOS objects, task stacks and a 2 KiB exception stack. They do not demonstrate target timing or actual stack high-water marks. The gated detector and offline reconstruction experiments are excluded from the release. No physical 5 MSPS guarantee is made.
+Windows QueryPerformanceCounter timed the release kernels using GCC 6.3.0 -O3 on an AMD Ryzen 7 7435HS (reported 2,523 MHz). tests/cost.c preloads host input, warms the timer for 50 ms and pins its own high-priority thread to logical processor 4 when available. The ARM audit uses -O2. Earlier streamed -O2 trials [without affinity](results/cost_unbound.csv) and [with affinity](results/cost_streamed.csv) both exceeded deadlines. The final timing table describes one complete optimized run. Classification includes separation, decisions and statistics. Compute load divides summed kernel time by simulated stream duration. These measurements exclude file access, RTOS scheduling, UART and dashboard work. Host preemption can change peaks. A new overrun fails the judge command. Generated evidence goes to build/ and leaves the reviewed results intact.
+
+The simulated clock advances at idle priority. Only tested streams have zero-loss evidence. Six occupied waveform slots can cause an earlier failure than the 128-entry ring. The system withholds totals on waveform loss. The ARM linker checks include static FreeRTOS objects, task stacks and a 2 KiB exception stack. They do not demonstrate target timing or actual stack high-water marks. The gated detector and offline reconstruction experiments are excluded from the release. No physical 5 MSPS guarantee is made.
+
+[Periodic replay](results/pacing.csv) feeds the recorded kernel times into a model with a DMA half every 51.2 us, capture priority and all waveform slots held until batch classification finishes. The outstanding column counts windows at the final deadline. TX drains instantly when enabled. The short, blocked and tx controls defer classification by 2 or 12 burst halves, or telemetry by 160 halves. They require 3 and 14 waveform slots, or 164 TX entries respectively. Counts over capacity are modeled demand before rejecting the run. The firmware tests separately force descriptor ownership conflicts and waveform exhaustion. This model does not measure peripheral or serial throughput.
 
 ## Signal and scoring
 
@@ -68,11 +72,11 @@ The original firmware/main.c and model/model.cpp are controls. The release uses 
 
 ## Data format
 Each sample pair contains two little-endian 16-bit words with 12-bit impedance and scatter. Nominal baseline is 512. Volume gain is 16 codes/fL. ADC rate is 5 MSPS per channel.
-UART lines carry sequence, type and fields followed by a star and CRC-16/CCITT-FALSE. E carries sample, class, heuristic confidence, height, scatter, area, width and rebound. Divide the last five by 65536. Classes 0 through 6 represent unknown, RBC, platelet, coincidence, off-axis, giant platelet and fragment.
+UART lines carry sequence, type and fields followed by a star and CRC-16/CCITT-FALSE. E2 carries sample, class, heuristic confidence, height, scatter, area, width, rebound and a 16-bit event quality mask. Divide height through rebound by 65536. The decoder also accepts legacy E without quality. Event bits include RECOVERED (1024), COUNT_ONLY (2048), NO_WAVE (4096), UNRELIABLE (8192) and CAPTURE_STALLED (32768). Classes 0 through 6 represent unknown, RBC, platelet, coincidence, off-axis, giant platelet and fragment.
 S carries flags, peak depth, losses, events, pairs, accepted RBC and platelet counts, corrected RBC count, MCV, RDW and MPV. P gives corrected platelet count. H gives channel, bin and count. F invalidates the run.
 
 
-Release success ends with T containing the two sized histogram totals. The dashboard requires a completion frame and verifies event and bin totals. F terminates a failed run without counts. Frame confidence is a heuristic rank. Each E includes the contributing measurements. A count-only recovered RBC scores 50 and never enters size histograms.
+Release success ends with T containing the two sized histogram totals. The dashboard requires a completion frame and verifies event and bin totals. F terminates a failed run without counts. Frame confidence is a heuristic rank. Each E2 includes the contributing measurements. A count-only recovered RBC scores 50 and never enters size histograms.
 
 Release programs return 0 on a completed run, 1 on invalid input, failed channels, capture stalls or data loss, and 2 for invalid arguments or inaccessible input. A rejected individual pulse can carry UNRELIABLE while other events remain valid. Treat the entire run as invalid on F or a missing terminal frame.
 

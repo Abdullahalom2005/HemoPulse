@@ -61,6 +61,10 @@ void frame(const char *format,...){
 
 #endif
 void emit(Event e){
+#ifdef HP_RELEASE
+ frame("E2,%u,%d,%d,%d,%d,%d,%d,%d,%u",e.t,e.kind,e.confidence,e.h,e.s,e.a,e.w,e.r,(unsigned)e.qc);
+#else
  frame("E,%u,%d,%d,%d,%d,%d,%d,%d\n",e.t,e.kind,e.confidence,e.h,e.s,e.a,e.w,e.r);
+#endif
 }
 

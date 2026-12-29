@@ -1,0 +1,4 @@
+case,stage,calls,mean_ns,p99_ns,peak_ns,stage2,windows,mean2_ns,p99_2_ns,peak2_ns,compute_pct,events
+steady,dma_half,19532,8038,19300,204600,classify_window,10000,249,700,28700,15.94,10000
+burst,dma_half,1954,10664,20500,51100,classify_window,2000,320,600,32500,21.47,2000
+triple,dma_half,1407,9265,20300,446000,classify_window,1000,1137,2600,18600,19.68,2856

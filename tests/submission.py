@@ -88,7 +88,10 @@ def review():
                 ref=Path('build/beads.txt')
                 ref.write_text('80 '+' '.join(str(80*gain+x) for x in (-2,-1,0,1,2)))
                 args.append(ref)
-            events=[r for r in decode(subprocess.check_output(args)) if r[0]=='E']
+            payload=subprocess.check_output(args)
+            for app in ('behavior','hemopulse'):
+                assert subprocess.check_output([BUILD/(app+'.exe'),*args[1:]],timeout=40)==payload
+            events=[r for r in decode(payload,strict=True) if r[0]=='E']
             assert len(events)==len(truth)
             hits=sum(y==e[2] and abs(t-e[1])<12 for (t,y,_),e in zip(truth,events))
             gain_rows.append([gain,int(calibrated),len(events),hits])
@@ -103,7 +106,7 @@ def review():
             assert not incomplete and start==e[1]
             z,s,y=zip(*buf)
             floating=(max(z)/16,max(s)/16,sum(z)/80,len(z)/5,rebound(y)/16)
-            diff.append([abs(v/65536-f) for v,f in zip(e[4:],floating)])
+            diff.append([abs(v/65536-f) for v,f in zip(e[4:9],floating,strict=True)])
         worst=[max(x) for x in zip(*diff)]
         errors.append([case,len(diff),*worst])
         assert all(x<.01 for x in worst),(case,worst)
@@ -182,7 +185,9 @@ def check():
     for length in (1,2,3):
         compare('short_'+str(length),QUIET*256+b'x'*length,16384,True)
     compare('invalid_adc',QUIET*60+PAIR.pack(4096,512),16384,True)
-    compare('slots',(QUIET*20+HIGH*20)*4+QUIET*80,4096,True)
+    four=compare('four_slots',(QUIET*20+HIGH*20)*4+QUIET*80)
+    assert len(four)==4 and all(e[2]==1 for e in four)
+    compare('slots',(QUIET*10+HIGH*15)*7+QUIET*80,4096,True)
     compare('saturation',QUIET*160+PAIR.pack(512,4095)+QUIET*80,2,True)
     # Temporary obstruction with lower flow and wider pulses, then normal flow.
     compare('bubble_proxy',(HIGH*20+QUIET*480)*80+(HIGH*40+QUIET*1460)*8+

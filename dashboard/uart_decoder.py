@@ -9,8 +9,11 @@ def decode(data,strict=False):
         if binascii.crc_hqx(raw,65535)!=int(crc,16):
             raise ValueError(f'Bad CRC in frame {i}')
         seq,key,*nums=raw.decode('ascii').split(',')
-        if int(seq)!=i or len(nums)!={'S':11,'P':1,'F':3,'E':8,'H':3,'T':2}.get(key):
+        if int(seq)!=i or len(nums)!={'S':11,'P':1,'F':3,'E':8,'E2':9,'H':3,'T':2}.get(key):
             raise ValueError(f'Invalid frame {i}')
+        if key=='E2':
+            if not 0<=int(nums[-1])<=65535:raise ValueError('Invalid event quality')
+            key='E'
         rows.append([key,*map(int,nums)])
     totals=rows.pop()[1:] if rows and rows[-1][0]=='T' else None
     start=next((i for i,r in enumerate(rows) if r[0]!='E'),len(rows))

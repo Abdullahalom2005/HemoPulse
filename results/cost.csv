@@ -1,4 +1,4 @@
 case,stage,calls,mean_ns,p99_ns,peak_ns,stage2,windows,mean2_ns,p99_2_ns,peak2_ns,compute_pct,events
-steady,dma_half,19532,6339,10000,43600,classify_window,10000,188,300,4900,12.57,10000
-burst,dma_half,1954,6909,13400,30000,classify_window,2000,185,300,2900,13.87,2000
-triple,dma_half,1407,6388,7700,18000,classify_window,1000,833,1300,10700,13.64,2856
+steady,dma_half,19532,7002,12700,47500,classify_window,10000,162,400,900,13.83,10000
+burst,dma_half,1954,7418,10900,38100,classify_window,2000,154,200,1000,14.8,2000
+triple,dma_half,1407,7072,10900,25500,classify_window,1000,698,1100,6400,14.79,2856

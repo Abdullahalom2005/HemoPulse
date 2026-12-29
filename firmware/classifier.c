@@ -27,6 +27,14 @@ Event decide(Pulse p){
     // shape takes precedence over the volume thresholds.
     if(p.n>=AXIS_WIDTH && e.r>e.h/4){
         e.kind=AXIS;e.confidence=90;
+#ifdef HP_RELEASE
+    // The area rule alone calls every long rectangle a coincidence.
+    // Retain a near-floor platelet with strong scatter, low rebound and
+    // at least 80% fill. Split candidates have already had a valley test.
+    }else if(p.n>=PAIR_WIDTH && e.h>=Q && e.h<3*Q && e.s>e.h &&
+             e.r<=e.h/8 && (int64_t)e.a*25>=4LL*e.h*p.n){
+        e.kind=PLT;e.confidence=70;
+#endif
     }else if(p.n>=PAIR_WIDTH && (int64_t)e.a*10>(int64_t)e.h*46){
         e.kind=PAIR;e.confidence=88;
     }else if(e.h>=46*Q){

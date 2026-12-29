@@ -16,7 +16,7 @@ def check(folder):
         labels=accuracy[case,'2']
         if (row['status']!='S' or int(row['events'])!=expected or int(row['lost']) or
             int(row['exit']) or int(labels['dual_correct'])!=expected or
-            int(timing[case]['events'])!=expected or int(row['depth'])>3):
+            int(timing[case]['events'])!=expected or int(row['depth'])>6):
             errors.append(case+' throughput or event loss')
     for case in ('steady','burst','triple'):
         row=timing[case]
@@ -26,6 +26,14 @@ def check(folder):
         if float(row['compute_pct'])>=100:errors.append(case+' compute overload')
         print(case,'DMA peak ns',row['peak_ns'],'classification peak ns',row['peak2_ns'],
               'compute %',row['compute_pct'])
+    paced=read('pacing')
+    for name in ('steady','burst','triple','short'):
+        row=paced[name]
+        if (int(row['dma_misses']) or int(row['slots_required'])>6 or
+            int(row['tx_required'])>128 or int(row['outstanding'])):
+            errors.append(name+' periodic replay overload')
+    if int(paced['blocked']['slots_required'])<=6 or int(paced['tx']['tx_required'])<=128:
+        errors.append('stall controls failed to expose overload')
     linked=read('linked','core')
     for cpu in ('cortex-m4','cortex-m7'):
         row=linked[cpu]

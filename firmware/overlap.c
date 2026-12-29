@@ -1,13 +1,13 @@
 #include "overlap.h"
 
 #ifdef RECONSTRUCT
-static int z[96],s[96];
+static int z[WINDOW_LIMIT],s[WINDOW_LIMIT];
 const int *window_samples(int optical){return optical?s:z;}
 #else
 // Single producer and single FIFO consumer. Producer owns put and writing.
 // Consumer owns take and the two read pointers. Publish ready before
 // enqueueing the Pulse and return the slot only after the last sample read.
-typedef struct { int z[96],s[96]; unsigned stamp,ready; } Slot;
+typedef struct { int z[WINDOW_LIMIT],s[WINDOW_LIMIT]; unsigned stamp,ready; } Slot;
 static Slot slots[WAVE_SLOTS];
 static unsigned put,take,skipped;
 static Slot *writing;
@@ -29,7 +29,7 @@ unsigned overlap_skipped(void){return __atomic_load_n(&skipped,__ATOMIC_RELAXED)
 #endif
 
 void overlap_sample(int index,int impedance,int scatter){
-    if(index<0 || index>=96)return;
+    if(index<0 || index>=WINDOW_LIMIT)return;
 #ifndef RECONSTRUCT
     if(!index)writing=__atomic_load_n(&slots[put].ready,__ATOMIC_ACQUIRE)?NULL:&slots[put];
     if(!writing)return;
@@ -96,7 +96,7 @@ static Pulse segment(uint32_t t,int begin,int end){
 
 static int find_parts(const Pulse *source,Pulse parts[3],int require_signature){
     int n=source->n;
-    if(n<11 || n>=96)return 0;
+    if(n<11 || n>=WINDOW_LIMIT)return 0;
     int count=0,begin=0,peak=-1;
     for(int i=0;i<n-1;i++){
         int h=envelope(z,i,n);
